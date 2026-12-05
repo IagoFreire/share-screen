@@ -5,9 +5,10 @@ import * as webpush from "web-push";
 import { config } from "../config.js";
 
 /**
- * Web Push for the phone app: "Partida encontrada!" on a phone whose app is closed. The
- * phone subscribes with its browser's push service (Apple's, Google's...); the relay keeps
- * those subscriptions per Discord account, with its own VAPID key pair, in one JSON file.
+ * Web Push for the phone app: "Partida encontrada!" and "Fulano está ao vivo" on a phone
+ * whose app is closed. The phone subscribes with its browser's push service (Apple's,
+ * Google's...); the relay keeps those subscriptions per Discord account, with its own
+ * VAPID key pair, in one JSON file.
  */
 
 export interface PushSubscriptionData {
@@ -26,6 +27,8 @@ export interface PushNotice {
   /** A newer notice with the same tag replaces the older one. */
   tag: string;
   url: string;
+  /** How long a push service keeps trying a phone that is offline; matches are short. */
+  ttl?: number;
 }
 
 export interface MatchPush {
@@ -33,6 +36,8 @@ export interface MatchPush {
   /** False when `raw` isn't a subscription from a known push service. */
   subscribe(userId: string, raw: unknown): Promise<boolean>;
   unsubscribe(userId: string, endpoint: string): Promise<void>;
+  /** Everyone with at least one phone subscribed. */
+  subscribers(): Promise<string[]>;
   notify(userId: string, notice: PushNotice): Promise<void>;
 }
 
@@ -132,12 +137,17 @@ export function createMatchPush(deps: MatchPushDeps): MatchPush {
       await update((all) => ({ ...all, [userId]: without(all[userId], [endpoint]) }));
     },
 
+    async subscribers() {
+      const all = (await data()).subscriptions;
+      return Object.keys(all).filter((userId) => (all[userId] ?? []).length > 0);
+    },
+
     async notify(userId, notice) {
       const file = await data();
       const targets = file.subscriptions[userId] ?? [];
       if (targets.length === 0) return;
       const options = {
-        TTL: TTL_SECONDS,
+        TTL: notice.ttl ?? TTL_SECONDS,
         urgency: "high" as const,
         topic: notice.tag,
         vapidDetails: { subject: deps.subject, ...file.vapid },

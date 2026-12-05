@@ -157,8 +157,8 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
 
   let alerts: MatchAlertsState = "unsupported";
   const ALERT_LABELS: Record<MatchAlertsState, string> = {
-    on: "Avisar partida encontrada: ligado",
-    off: "Avisar partida encontrada: desligado",
+    on: "Avisar partidas e lives: ligado",
+    off: "Avisar partidas e lives: desligado",
     denied: "Avisos bloqueados nos Ajustes",
     "needs-install": "Avisos: adicione à Tela de Início",
     unsupported: "Avisos indisponíveis aqui",

@@ -30,6 +30,7 @@ import { isAppExeName, sanitizeAudioStatus } from "./audioStatus.js";
 import { countSpectators, listRoomPeople } from "./viewerList.js";
 import { canPresentIn, specialRoomAccess } from "./roomAccess.js";
 import { openTransmitInDesktop, voiceRoomLives } from "../voice/voiceServer.js";
+import { liveAlerts } from "../push/liveAlerts.js";
 
 /** The frame header carries the layer in 2 bits. */
 const MAX_LAYERS = 4;
@@ -613,6 +614,10 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
       // Tells the new presenter right away whether anyone is watching yet.
       syncAudiences(room);
       broadcastStreams(room);
+      // Phones of the server's members hear about it; desktop voice rooms are private.
+      if (presenterId && voiceRoomIdOfLive(room.id) === null) {
+        liveAlerts.liveStarted(room.id, presenterId).catch((error) => console.warn("Live alert failed:", error));
+      }
       return;
     }
 

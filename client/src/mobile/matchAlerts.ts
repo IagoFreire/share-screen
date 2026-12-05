@@ -1,6 +1,7 @@
 /**
- * "Partida encontrada" notifications while the app is closed (Web Push, sent by the relay
- * when the PC finds a match). On iPhone this only exists for the app added to the Home
+ * "Partida encontrada" and "Fulano está ao vivo" notifications while the app is closed
+ * (Web Push, sent by the relay when the PC finds a match or someone in one of the user's
+ * servers starts a live). On iPhone this only exists for the app added to the Home
  * Screen (iOS 16.4+), and the permission must be asked straight from a tap.
  */
 

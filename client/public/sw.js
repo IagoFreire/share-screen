@@ -1,4 +1,4 @@
-// Here so the phone can install the app and get "Partida encontrada" notifications
+// Here so the phone can install the app and get "Partida encontrada" and live notifications
 // while the app is closed. Nothing is cached: the page is useless
 // without the relay, and a stale copy would speak an old protocol to it. A new copy of
 // this file takes over at once and drops any cache an older one may have left.
