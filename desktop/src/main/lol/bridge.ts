@@ -1,8 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
-import type { LolClientMessage, LolRunePage, LolServerMessage, LolState } from "@screenshare-bot/shared";
+import type { LolAccount, LolClientMessage, LolRunePage, LolServerMessage, LolState } from "@screenshare-bot/shared";
 import { parseCommand, runCommand } from "./commands";
 import { createLcuRequest, findLcuCredentials, type LcuRequest } from "./lcu";
-import { closedState, readLolState, readRunePages } from "./lolState";
+import { closedState, parseSavedAccount, readAccount, readLolState, readRunePages } from "./lolState";
 
 /**
  * Runs in the main process for as long as the app does: watches the League client, accepts
@@ -14,6 +14,8 @@ const POLL_INTERVAL_MS = 1000;
 /** Rune pages change rarely; re-reading them every tick would be wasted work. */
 const RUNES_EVERY_TICKS = 5;
 const RECONNECT_DELAY_MS = 5000;
+/** The logged-in account is read again this often while the client is open. */
+const ACCOUNT_EVERY_MS = 2 * 60 * 1000;
 
 export interface LolBridgeDeps {
   /** The relay's /lol socket URL. */
@@ -21,6 +23,8 @@ export interface LolBridgeDeps {
   /** The signed desktop session, or null while logged out. */
   loadSession(): Promise<string | null>;
   settingsPath: string;
+  /** Where the last logged-in account is kept, for the phone while the client is closed. */
+  accountPath: string;
 }
 
 export interface LolBridge {
@@ -41,6 +45,9 @@ export function createLolBridge(deps: LolBridgeDeps): LolBridge {
   let stopped = false;
   let ticks = 0;
   let lastSent = "";
+  let account: LolAccount | null = null;
+  let accountReadAt = 0;
+  let lastAccountSent = "";
 
   function send(message: LolClientMessage): void {
     if (socket?.readyState !== WebSocket.OPEN) return;
@@ -54,6 +61,28 @@ export function createLolBridge(deps: LolBridgeDeps): LolBridge {
     send({ kind: "state", state });
   }
 
+  function publishAccount(): void {
+    const key = JSON.stringify(account);
+    if (!account || key === lastAccountSent || socket?.readyState !== WebSocket.OPEN) return;
+    lastAccountSent = key;
+    send({ kind: "account", account });
+  }
+
+  async function refreshAccount(lcu: LcuRequest): Promise<void> {
+    if (accountReadAt !== 0 && Date.now() - accountReadAt < ACCOUNT_EVERY_MS) return;
+    const next = await readAccount(lcu);
+    // Logging in to the client takes a moment: until it knows the account, ask again.
+    if (!next) return;
+    accountReadAt = Date.now();
+    if (JSON.stringify(next) !== JSON.stringify(account)) {
+      account = next;
+      await writeFile(deps.accountPath, JSON.stringify(next)).catch((error: unknown) =>
+        console.warn("Saving the LoL account failed:", error),
+      );
+    }
+    publishAccount();
+  }
+
   async function refresh(): Promise<void> {
     try {
       const credentials = await findLcuCredentials();
@@ -61,11 +90,15 @@ export function createLolBridge(deps: LolBridgeDeps): LolBridge {
       request = createLcuRequest(credentials);
       if (ticks++ % RUNES_EVERY_TICKS === 0) runePages = await readRunePages(request);
       state = await readLolState(request, autoAccept, runePages);
+      // Not knowing the account doesn't make the client closed.
+      await refreshAccount(request).catch((error: unknown) => console.warn("Reading the LoL account failed:", error));
       if (autoAccept && state.readyCheck?.response === "None") await runCommand(request, { kind: "accept" });
     } catch {
       request = null;
       ticks = 0;
       runePages = [];
+      // Read the account again as soon as the client is back (maybe with another one).
+      accountReadAt = 0;
       state = closedState(autoAccept);
     }
     publish();
@@ -103,8 +136,10 @@ export function createLolBridge(deps: LolBridgeDeps): LolBridge {
     socket = next;
     next.addEventListener("open", () => {
       lastSent = "";
+      lastAccountSent = "";
       send({ kind: "hello", role: "host", session });
       publish();
+      publishAccount();
     });
     next.addEventListener("message", (event) => {
       try {
@@ -136,6 +171,11 @@ export function createLolBridge(deps: LolBridgeDeps): LolBridge {
         autoAccept = saved.autoAccept === true;
       } catch {
         autoAccept = false; // first run
+      }
+      try {
+        account = parseSavedAccount(await readFile(deps.accountPath, "utf8"));
+      } catch {
+        account = null; // the client was never open with Janja running
       }
       schedulePoll();
       await connect();

@@ -5,10 +5,11 @@ import { avatar, h, icon } from "../desktop/dom.js";
 import { APP_VERSION, clearCacheAndReload, watchForUpdates } from "./appVersion.js";
 import { loadGameData } from "./ddragon.js";
 import { createMatchHaptics } from "./haptics.js";
-import { ICON_LIVES, ICON_MATCH } from "./icons.js";
+import { ICON_LIVES, ICON_MATCH, ICON_PROFILE } from "./icons.js";
 import { createLivesTab } from "./livesTab.js";
 import { connectLol } from "./lolSocket.js";
 import { createLolTab } from "./lolTab.js";
+import { createProfileTab } from "./profileTab.js";
 
 /** Entry point for mobile.html, the installable phone app. */
 
@@ -109,15 +110,18 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
       hostOnline = online;
       render();
     },
+    onAccount: (account) => profile.show(account),
     onError: showError,
     onUnauthorized: logOut,
   });
 
   const lol = createLolTab(data, socket.command);
   const lives = createLivesTab(login, logOut);
+  const profile = createProfileTab();
   const tabs: Tab[] = [
     { key: "lives", label: "Lives", title: "Ao vivo", svg: ICON_LIVES, element: lives.element },
     { key: "lol", label: "LoL", title: "LoL", svg: ICON_MATCH, element: lol.element },
+    { key: "profile", label: "Perfil", title: "Perfil", svg: ICON_PROFILE, element: profile.element },
   ];
   const buttons = tabs.map((tab) =>
     h(
@@ -140,6 +144,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
     // The lives come straight from the relay; only the LoL tabs need Janja on the PC.
     pc.hidden = key === "lives";
     lives.setActive(key === "lives");
+    profile.setActive(key === "profile");
     window.scrollTo(0, 0);
   }
 
@@ -163,8 +168,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
   });
 
   const tabBar = h("nav", { class: "m-tabs" }, ...buttons);
-  root.replaceChildren(
-    h(
+  const header = h(
       "header",
       { class: "m-head" },
       h("div", { class: "m-head-title" }, title, pc),
@@ -182,7 +186,9 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
         avatar(name, login.user.avatarUrl, login.user.id, "m-avatar"),
       ),
       menu,
-    ),
+    );
+  root.replaceChildren(
+    header,
     h("main", { class: "m-main" }, ...tabs.map((tab) => tab.element)),
     toast,
     tabBar,
@@ -191,6 +197,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
   // (home indicator, text size), so measure it instead of guessing.
   new ResizeObserver(() => {
     document.documentElement.style.setProperty("--m-tabbar", `${tabBar.offsetHeight}px`);
+    document.documentElement.style.setProperty("--m-header", `${header.offsetHeight}px`);
   }).observe(tabBar);
   select("lives");
   render();

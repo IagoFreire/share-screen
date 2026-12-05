@@ -64,6 +64,14 @@ export interface LolState {
   runePages: LolRunePage[];
 }
 
+/** The Riot account logged in on the PC's League client, for its profile on stats sites. */
+export interface LolAccount {
+  gameName: string;
+  tagLine: string;
+  /** The client's region, lowercase, as stats sites write it in URLs: "br", "na", "euw"... */
+  region: string;
+}
+
 export interface LolRunePageDraft {
   /** Absent to create a new page. */
   id?: number;
@@ -90,11 +98,14 @@ export type LolClientMessage =
   | { kind: "hello"; role: LolRole; session: string }
   | { kind: "command"; command: LolCommand }
   | { kind: "state"; state: LolState }
+  | { kind: "account"; account: LolAccount }
   | { kind: "error"; message: string };
 
 export type LolServerMessage =
   | { kind: "unauthorized" }
   | { kind: "host"; online: boolean }
   | { kind: "state"; state: LolState }
+  /** The account last logged in on the PC, even with the client closed now. */
+  | { kind: "account"; account: LolAccount }
   | { kind: "command"; command: LolCommand }
   | { kind: "error"; message: string };

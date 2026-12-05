@@ -1,4 +1,4 @@
-import type { LolClientMessage, LolCommand, LolServerMessage, LolState } from "@screenshare-bot/shared";
+import type { LolAccount, LolClientMessage, LolCommand, LolServerMessage, LolState } from "@screenshare-bot/shared";
 
 /** The phone's side of the /lol socket, reconnecting for as long as the app is open. */
 
@@ -6,6 +6,8 @@ const RECONNECT_DELAY_MS = 2000;
 
 export interface LolSocketHandlers {
   onState(state: LolState): void;
+  /** The Riot account last logged in on the PC. */
+  onAccount(account: LolAccount): void;
   /** Whether the Janja app on the PC is connected. */
   onHost(online: boolean): void;
   onError(message: string): void;
@@ -28,6 +30,7 @@ export function connectLol(url: string, session: string, handlers: LolSocketHand
     next.addEventListener("message", (event) => {
       const message = JSON.parse(new TextDecoder().decode(event.data as ArrayBuffer)) as LolServerMessage;
       if (message.kind === "state") handlers.onState(message.state);
+      else if (message.kind === "account") handlers.onAccount(message.account);
       else if (message.kind === "host") handlers.onHost(message.online);
       else if (message.kind === "error") handlers.onError(message.message);
       else if (message.kind === "unauthorized") {

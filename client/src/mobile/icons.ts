@@ -6,6 +6,7 @@ const svg = (body: string) =>
 export const ICON_LIVES = svg('<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><circle cx="12" cy="10.5" r="2" fill="currentColor"/>');
 export const ICON_MATCH = svg('<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6M16 16l4 4M19 21l2-2"/><path d="M9.5 6.5 14 2h3v3l-4.5 4.5"/><path d="m5 14 4 4M7 17l-3 3M3 19l2 2"/>');
 export const ICON_RUNES = svg('<path d="M12 2 4 6.5v11L12 22l8-4.5v-11z"/><path d="M12 7v10M8.5 9.5 12 12l3.5-2.5"/>');
+export const ICON_PROFILE = svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>');
 export const ICON_SEARCHING = svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>');
 export const ICON_CHECK = svg('<path d="M20 6 9 17l-5-5"/>');
 export const ICON_PC = svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>');

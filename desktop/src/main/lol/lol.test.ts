@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { parseCommand } from "./commands";
 import { parseInstallPath, parseLockfile } from "./lcu";
-import { mapChampSelect, mapRecommended } from "./lolState";
+import { mapAccount, mapChampSelect, mapRecommended, parseSavedAccount } from "./lolState";
 
 describe("lockfile", () => {
   test("reads port and password", () => {
@@ -98,5 +98,31 @@ describe("recommended pages", () => {
     );
 
     expect(result?.mySpells).toEqual([4, 14]);
+  });
+});
+
+describe("account", () => {
+  test("reads the Riot ID and the region as stats sites write it", () => {
+    expect(mapAccount({ gameName: "Iago", tagLine: "SNP", puuid: "x" }, { region: "BR", locale: "pt_BR" })).toEqual({
+      gameName: "Iago",
+      tagLine: "SNP",
+      region: "br",
+    });
+  });
+
+  test("waits for a Riot ID, and assumes Brazil without a region", () => {
+    expect(mapAccount({ gameName: "", tagLine: "" }, null)).toBeNull();
+    expect(mapAccount(null, null)).toBeNull();
+    expect(mapAccount({ gameName: "Iago", tagLine: "SNP" }, null)?.region).toBe("br");
+  });
+
+  test("keeps only a saved file that holds an account", () => {
+    expect(parseSavedAccount('{"gameName":"Iago","tagLine":"SNP","region":"euw"}')).toEqual({
+      gameName: "Iago",
+      tagLine: "SNP",
+      region: "euw",
+    });
+    expect(parseSavedAccount("{}")).toBeNull();
+    expect(parseSavedAccount("not json")).toBeNull();
   });
 });

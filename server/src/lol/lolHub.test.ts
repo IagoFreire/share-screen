@@ -12,14 +12,28 @@ function peer() {
 }
 
 function setup() {
-  const hub = createLolHub((session) => (session.startsWith("ok-") ? session.slice(3) : null));
+  const matchesFound: string[] = [];
+  const hub = createLolHub(
+    (session) => (session.startsWith("ok-") ? session.slice(3) : null),
+    (userId) => matchesFound.push(userId),
+  );
   const join = (role: "host" | "remote", session: string) => {
     const joined = peer();
     hub.handleMessage(joined.connection, encode({ kind: "hello", role, session }));
     return joined;
   };
-  return { hub, join };
+  return { hub, join, matchesFound };
 }
+
+const lolState = (readyCheck: { response: string } | null) => ({
+  clientOpen: true,
+  phase: readyCheck ? "ReadyCheck" : "Matchmaking",
+  autoAccept: false,
+  readyCheck,
+  champSelect: null,
+  runePages: [],
+});
+const riotAccount = { gameName: "Exemplo", tagLine: "BR1", region: "br" };
 
 describe("lol hub", () => {
   test("delivers a command only to the same account's PC", () => {
@@ -53,6 +67,35 @@ describe("lol hub", () => {
     hub.handleClose(host.connection);
 
     expect(phone.received.at(-1)).toEqual({ kind: "host", online: false });
+  });
+
+  test("keeps the Riot account for a phone that opens after the PC left", () => {
+    const { hub, join } = setup();
+    const host = join("host", "ok-alice");
+    hub.handleMessage(host.connection, encode({ kind: "account", account: riotAccount }));
+    hub.handleClose(host.connection);
+
+    const phone = join("remote", "ok-alice");
+    const stranger = join("remote", "ok-bob");
+
+    expect(phone.received).toContainEqual({ kind: "account", account: riotAccount });
+    expect(stranger.received).not.toContainEqual(expect.objectContaining({ kind: "account" }));
+  });
+
+  test("reports a match found once, until it is answered", () => {
+    const { hub, join, matchesFound } = setup();
+    const host = join("host", "ok-alice");
+    const report = (readyCheck: { response: string } | null) =>
+      hub.handleMessage(host.connection, encode({ kind: "state", state: lolState(readyCheck) }));
+
+    report(null);
+    report({ response: "None" });
+    report({ response: "None" });
+    report({ response: "Accepted" });
+    report(null);
+    report({ response: "None" });
+
+    expect(matchesFound).toEqual(["alice", "alice"]);
   });
 });
 
