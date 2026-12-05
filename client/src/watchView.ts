@@ -846,9 +846,12 @@ export function mountWatchView(options: WatchViewOptions): WatchView {
     }
   }
 
+  // Only the player's own fullscreen. The phone app puts its whole live screen (player plus
+  // the "Voltar" bar) in fullscreen; taking that as ours pinned the player over the bar.
   function onFullscreenChange(): void {
-    fullscreenButton.innerHTML = document.fullscreenElement ? ICON_FULLSCREEN_EXIT : ICON_FULLSCREEN_ENTER;
-    player.classList.toggle("is-fullscreen", Boolean(document.fullscreenElement));
+    const isOurs = document.fullscreenElement === player;
+    fullscreenButton.innerHTML = isOurs ? ICON_FULLSCREEN_EXIT : ICON_FULLSCREEN_ENTER;
+    player.classList.toggle("is-fullscreen", isOurs);
   }
 
   // Escape dismisses the list; fullscreen already handles its own Escape natively.
