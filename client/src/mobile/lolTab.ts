@@ -1,0 +1,225 @@
+import type { LolChampSelect, LolCommand, LolState } from "@screenshare-bot/shared";
+import { h, icon } from "../desktop/dom.js";
+import type { GameData } from "./ddragon.js";
+import { ICON_CHECK, ICON_MATCH, ICON_PC, ICON_SEARCHING } from "./icons.js";
+
+/** Match found, bans and picks. */
+
+export interface LolTab {
+  element: HTMLElement;
+  show(state: LolState | null, hostOnline: boolean): void;
+}
+
+const PHASES: Record<string, { title: string; detail: string }> = {
+  None: { title: "No menu", detail: "Entre numa fila no PC para começar." },
+  Lobby: { title: "No lobby", detail: "Quando a fila começar, você acompanha por aqui." },
+  Matchmaking: { title: "Procurando partida", detail: "A tela de aceitar aparece aqui quando achar." },
+  ReadyCheck: { title: "Partida encontrada", detail: "" },
+  ChampSelect: { title: "Seleção de campeões", detail: "" },
+  GameStart: { title: "Carregando o jogo", detail: "Boa partida!" },
+  InProgress: { title: "Em partida", detail: "Boa partida!" },
+  EndOfGame: { title: "Fim de jogo", detail: "" },
+};
+
+const POSITIONS: Record<string, string> = {
+  top: "Topo",
+  jungle: "Selva",
+  middle: "Meio",
+  bottom: "Atirador",
+  utility: "Suporte",
+};
+
+const LOW_TIME_SECONDS = 10;
+
+export function createLolTab(data: GameData, send: (command: LolCommand) => void): LolTab {
+  let champSelect: LolChampSelect | null = null;
+  let query = "";
+  let gridKey = "";
+
+  const autoAccept = h("input", {
+    class: "m-toggle",
+    type: "checkbox",
+    "aria-label": "Aceitar partida automaticamente",
+    onChange: () => send({ kind: "set-auto-accept", enabled: autoAccept.checked }),
+  });
+  const phase = h("div", { class: "m-card m-phase" });
+  const readyCheck = h("div", { class: "m-ready", role: "dialog", "aria-label": "Partida encontrada" });
+  readyCheck.hidden = true;
+  const turn = h("div", { class: "m-turn" });
+  const teams = h("div", { class: "m-teams" });
+  const bans = h("div", { class: "m-bans" });
+  const search = h("input", {
+    class: "m-input",
+    type: "search",
+    placeholder: "Buscar campeão",
+    onInput: () => {
+      query = search.value.trim().toLowerCase();
+      renderGrid();
+    },
+  });
+  const searchBar = h("div", { class: "m-search" }, search);
+  const grid = h("div", { class: "m-grid" });
+  const confirm = h("button", { class: "m-button is-block", type: "button", onClick: () => lockIn() });
+  const dock = h("div", { class: "m-dock" }, confirm);
+  const draft = h("div", {}, turn, teams, bans, searchBar, grid, dock);
+  const element = h(
+    "section",
+    {},
+    phase,
+    h(
+      "label",
+      { class: "m-card" },
+      h("span", { class: "m-card-text" }, h("strong", {}, "Aceitar automaticamente"), h("span", {}, "O Janja aceita assim que achar a partida")),
+      autoAccept,
+    ),
+    readyCheck,
+    draft,
+  );
+
+  function portrait(championId: number, className = "m-portrait"): HTMLElement {
+    const champion = data.champions.get(championId);
+    return champion
+      ? h("img", { class: className, src: champion.icon, alt: champion.name, loading: "lazy" })
+      : h("span", { class: className });
+  }
+
+  function lockIn(): void {
+    const action = champSelect?.myAction;
+    if (!action?.championId) return;
+    send({ kind: "champ-action", actionId: action.id, championId: action.championId, lock: true });
+  }
+
+  function renderGrid(): void {
+    const action = champSelect?.myAction;
+    const ids = action ? (champSelect?.availableIds ?? []) : [];
+    // The state arrives every second (the timer); rebuilding the grid then would lose
+    // the scroll position and flicker the icons.
+    const key = `${action?.id}:${action?.type}:${action?.championId}:${query}:${ids.join(",")}`;
+    if (key === gridKey) return;
+    gridKey = key;
+
+    grid.classList.toggle("is-ban", action?.type === "ban");
+    const champions = ids
+      .flatMap((id) => data.champions.get(id) ?? [])
+      .filter((champion) => champion.name.toLowerCase().includes(query))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    grid.replaceChildren(
+      ...champions.map((champion) =>
+        h(
+          "button",
+          {
+            class: champion.id === action?.championId ? "m-champ is-selected" : "m-champ",
+            type: "button",
+            onClick: () => {
+              if (action) send({ kind: "champ-action", actionId: action.id, championId: champion.id, lock: false });
+            },
+          },
+          portrait(champion.id),
+          h("span", {}, champion.name),
+        ),
+      ),
+    );
+  }
+
+  function teamColumn(label: string, members: { championId: number; position?: string; isMe?: boolean }[]): HTMLElement {
+    return h(
+      "div",
+      { class: "m-team" },
+      h("span", { class: "m-tree-title" }, label),
+      ...members.map((member, index) =>
+        h(
+          "div",
+          { class: member.isMe ? "m-team-row is-me" : "m-team-row" },
+          portrait(member.championId),
+          h(
+            "span",
+            {},
+            member.isMe
+              ? "Você"
+              : (data.champions.get(member.championId)?.name ??
+                  POSITIONS[member.position ?? ""] ??
+                  `Jogador ${index + 1}`),
+          ),
+        ),
+      ),
+    );
+  }
+
+  function renderDraft(): void {
+    draft.hidden = champSelect === null;
+    if (!champSelect) return;
+    const action = champSelect.myAction;
+    const isBan = action?.type === "ban";
+    const verb = isBan ? "Banir" : "Escolher";
+
+    turn.className = `m-turn${action?.inProgress ? (isBan ? " is-ban" : " is-pick") : ""}`;
+    turn.replaceChildren(
+      h(
+        "div",
+        { class: "m-turn-text" },
+        h("strong", {}, action ? (action.inProgress ? `Sua vez de ${verb.toLowerCase()}` : "Aguarde sua vez") : "Tudo pronto"),
+        h("span", {}, action?.inProgress ? "Toque num campeão e confirme" : action ? "Você já pode mostrar sua escolha" : "Sua escolha está confirmada"),
+      ),
+      h("span", { class: champSelect.secondsLeft <= LOW_TIME_SECONDS ? "m-timer is-low" : "m-timer" }, String(champSelect.secondsLeft)),
+    );
+    teams.replaceChildren(
+      teamColumn("Seu time", champSelect.myTeam),
+      teamColumn("Inimigos", champSelect.theirTeam.map((championId) => ({ championId }))),
+    );
+    bans.replaceChildren(...champSelect.bans.map((id) => portrait(id, "m-portrait is-ban")));
+    bans.hidden = champSelect.bans.length === 0;
+
+    searchBar.hidden = !action;
+    dock.hidden = !action;
+    confirm.className = `m-button is-block ${isBan ? "is-danger" : "is-primary"}`;
+    const chosen = action?.championId ? data.champions.get(action.championId)?.name : null;
+    confirm.textContent = chosen ? `${verb} ${chosen}` : `${verb}: toque num campeão`;
+    confirm.disabled = !action?.inProgress || !action.championId;
+    renderGrid();
+  }
+
+  function renderPhase(state: LolState | null, hostOnline: boolean): void {
+    const info = !hostOnline
+      ? { title: "Janja fechado no PC", detail: "Abra o Janja no PC com a mesma conta do Discord.", svg: ICON_PC }
+      : !state?.clientOpen
+        ? { title: "LoL fechado", detail: "Abra o cliente do League of Legends no PC.", svg: ICON_MATCH }
+        : { ...(PHASES[state.phase] ?? { title: state.phase, detail: "" }), svg: state.phase === "Matchmaking" ? ICON_SEARCHING : ICON_MATCH };
+    phase.classList.toggle("is-searching", hostOnline && state?.phase === "Matchmaking");
+    phase.hidden = hostOnline && state?.phase === "ChampSelect";
+    phase.replaceChildren(
+      h("span", { class: "m-phase-icon" }, icon(info.svg, "m-tab-glyph")),
+      h("span", { class: "m-card-text" }, h("strong", {}, info.title), info.detail ? h("span", {}, info.detail) : null),
+    );
+  }
+
+  function renderReadyCheck(state: LolState | null): void {
+    const check = state?.readyCheck;
+    readyCheck.hidden = !check;
+    if (!check) return;
+    const answered = check.response !== "None";
+    const choices = answered
+      ? []
+      : [
+          h("button", { class: "m-button is-green", type: "button", onClick: () => send({ kind: "accept" }) }, "Aceitar"),
+          h("button", { class: "m-button is-danger", type: "button", onClick: () => send({ kind: "decline" }) }, "Recusar"),
+        ];
+    readyCheck.replaceChildren(
+      h("div", { class: "m-ready-ring" }, icon(answered ? ICON_CHECK : ICON_MATCH, "m-tab-glyph")),
+      h("h2", {}, check.response === "Declined" ? "Partida recusada" : answered ? "Partida aceita" : "Partida encontrada!"),
+      h("p", {}, answered ? "Esperando os outros jogadores…" : "Responda antes que o tempo acabe."),
+      ...choices,
+    );
+  }
+
+  return {
+    element,
+    show(state, hostOnline) {
+      champSelect = hostOnline ? (state?.champSelect ?? null) : null;
+      autoAccept.checked = state?.autoAccept ?? false;
+      autoAccept.disabled = !hostOnline;
+      renderPhase(state, hostOnline);
+      renderReadyCheck(hostOnline ? state : null);
+      renderDraft();
+    },
+  };
+}

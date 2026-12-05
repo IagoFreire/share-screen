@@ -69,6 +69,10 @@ export default defineConfig({
         target: "ws://localhost:3001",
         ws: true,
       },
+      "/lol": {
+        target: "ws://localhost:3001",
+        ws: true,
+      },
       "/voice": {
         target: "ws://localhost:3001",
         ws: true,
@@ -90,6 +94,8 @@ export default defineConfig({
         watch: path.resolve(clientRoot, "watch.html"),
         // desktop.html: loaded by the Windows desktop app (desktop/) into its own window.
         desktop: path.resolve(clientRoot, "desktop.html"),
+        // mobile.html: the installable phone app (lives and the LoL module).
+        mobile: path.resolve(clientRoot, "mobile.html"),
       },
     },
   },

@@ -2,6 +2,9 @@ import type { Server } from "node:http";
 import { WebSocketServer, type WebSocket, type RawData } from "ws";
 import { handleMessage, handleClose } from "./relay.js";
 import { handleVoiceClose, handleVoiceMessage } from "../voice/voiceServer.js";
+import { createLolHub } from "../lol/lolHub.js";
+import { verifySessionToken } from "../auth/session.js";
+import { config } from "../config.js";
 
 /**
  * How often to ping every connection and check the previous round's pongs.
@@ -76,7 +79,7 @@ function createEndpoint(
 }
 
 /**
- * /ws is the screen-share relay, /voice the voice rooms. ws can't hang two servers with
+ * /ws is the screen-share relay, /voice the voice rooms, /lol the phone-to-PC LoL link. ws can't hang two servers with
  * different `path`s on one HTTP server (the first refuses the other's upgrades), so both
  * run without one and this routes each upgrade by its path.
  */
@@ -84,9 +87,14 @@ export function attachWebSocketServer(httpServer: Server): WebSocketServer {
   const relay = createEndpoint(handleMessage, handleClose);
   const voice = createEndpoint(handleVoiceMessage, handleVoiceClose);
 
+  const lolHub = createLolHub((session) =>
+    config.sessionSecret ? verifySessionToken(session, Date.now(), config.sessionSecret) : null,
+  );
+  const lol = createEndpoint(lolHub.handleMessage, lolHub.handleClose);
+
   httpServer.on("upgrade", (request, socket, head) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");
-    const endpoint = pathname === "/ws" ? relay : pathname === "/voice" ? voice : null;
+    const endpoint = pathname === "/ws" ? relay : pathname === "/voice" ? voice : pathname === "/lol" ? lol : null;
     if (!endpoint) {
       socket.destroy();
       return;

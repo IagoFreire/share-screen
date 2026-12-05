@@ -1,0 +1,83 @@
+/**
+ * The League of Legends module: what the Janja app on the PC (the "host") tells the phone
+ * (the "remote") through the relay's /lol socket, and what the phone may ask for. Messages
+ * are JSON in binary frames, like the other relay sockets.
+ */
+
+export interface LolRunePage {
+  id: number;
+  name: string;
+  primaryStyleId: number;
+  subStyleId: number;
+  /** Keystone, 3 primary, 2 secondary and 3 stat shards, in that order. */
+  selectedPerkIds: number[];
+  current: boolean;
+  /** Riot's preset pages can be selected but not changed. */
+  editable: boolean;
+}
+
+export type LolActionType = "pick" | "ban";
+
+export interface LolChampSelectAction {
+  id: number;
+  type: LolActionType;
+  /** Hovered champion, 0 when none yet. */
+  championId: number;
+  /** False while it isn't this player's turn: the champion can only be shown, not locked. */
+  inProgress: boolean;
+}
+
+export interface LolChampSelect {
+  timerPhase: string;
+  secondsLeft: number;
+  /** The action this player takes now (or next); null once there's nothing left to do. */
+  myAction: LolChampSelectAction | null;
+  myTeam: { championId: number; position: string; isMe: boolean }[];
+  theirTeam: number[];
+  bans: number[];
+  /** Champions allowed for myAction, as the client reports them. */
+  availableIds: number[];
+}
+
+export interface LolState {
+  clientOpen: boolean;
+  phase: string;
+  autoAccept: boolean;
+  readyCheck: { response: "None" | "Accepted" | "Declined" } | null;
+  champSelect: LolChampSelect | null;
+  runePages: LolRunePage[];
+}
+
+export interface LolRunePageDraft {
+  /** Absent to create a new page. */
+  id?: number;
+  name: string;
+  primaryStyleId: number;
+  subStyleId: number;
+  selectedPerkIds: number[];
+}
+
+export type LolCommand =
+  | { kind: "accept" }
+  | { kind: "decline" }
+  | { kind: "set-auto-accept"; enabled: boolean }
+  /** `lock` false only shows the champion to the team. */
+  | { kind: "champ-action"; actionId: number; championId: number; lock: boolean }
+  | { kind: "save-rune-page"; page: LolRunePageDraft }
+  | { kind: "select-rune-page"; id: number }
+  | { kind: "delete-rune-page"; id: number };
+
+export type LolRole = "host" | "remote";
+
+export type LolClientMessage =
+  | { kind: "hello"; role: LolRole; session: string }
+  | { kind: "command"; command: LolCommand }
+  | { kind: "state"; state: LolState }
+  | { kind: "error"; message: string };
+
+export type LolServerMessage =
+  | { kind: "unauthorized" }
+  | { kind: "host"; online: boolean }
+  | { kind: "state"; state: LolState }
+  | { kind: "command"; command: LolCommand }
+  | { kind: "error"; message: string };

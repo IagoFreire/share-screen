@@ -1,0 +1,64 @@
+/** Champion and rune names and icons from Data Dragon, Riot's public static data. */
+
+const BASE = "https://ddragon.leagueoflegends.com";
+
+export interface Champion {
+  id: number;
+  name: string;
+  icon: string;
+}
+
+export interface Rune {
+  id: number;
+  name: string;
+  icon: string;
+}
+
+export interface RuneStyle {
+  id: number;
+  name: string;
+  icon: string;
+  /** Row 0 holds the keystones. */
+  rows: Rune[][];
+}
+
+export interface GameData {
+  champions: Map<number, Champion>;
+  styles: RuneStyle[];
+}
+
+interface RawRune {
+  id: number;
+  name: string;
+  icon: string;
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Data Dragon HTTP ${response.status}`);
+  return (await response.json()) as T;
+}
+
+export async function loadGameData(): Promise<GameData> {
+  const [version] = await getJson<string[]>(`${BASE}/api/versions.json`);
+  const data = `${BASE}/cdn/${version}/data/pt_BR`;
+  const [champions, styles] = await Promise.all([
+    getJson<{ data: Record<string, { key: string; id: string; name: string }> }>(`${data}/champion.json`),
+    getJson<(RawRune & { slots: { runes: RawRune[] }[] })[]>(`${data}/runesReforged.json`),
+  ]);
+  const rune = (raw: RawRune): Rune => ({ id: raw.id, name: raw.name, icon: `${BASE}/cdn/img/${raw.icon}` });
+
+  return {
+    champions: new Map(
+      Object.values(champions.data).map((champion) => [
+        Number(champion.key),
+        {
+          id: Number(champion.key),
+          name: champion.name,
+          icon: `${BASE}/cdn/${version}/img/champion/${champion.id}.png`,
+        },
+      ]),
+    ),
+    styles: styles.map((style) => ({ ...rune(style), rows: style.slots.map((slot) => slot.runes.map(rune)) })),
+  };
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Janja",
+  "short_name": "Janja",
+  "start_url": "/mobile.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#0b0f17",
+  "icons": [{ "src": "/janja.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }]
+}

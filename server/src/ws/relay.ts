@@ -9,6 +9,7 @@ import {
   isAlertSound,
   MAX_STREAM_GAIN,
   SLOT_PRESENTER,
+  type ActiveBroadcast,
   type ControlMessage,
   type LayerInfo,
   type ParameterSetKeeper,
@@ -19,6 +20,7 @@ import { config } from "../config.js";
 import type { Room } from "./room.js";
 import { sendOrDrop, clearBackpressureState } from "./backpressure.js";
 import { isUserInVoiceChannel } from "../auth/verifyMember.js";
+import { membership } from "../auth/membership.js";
 import { verifySessionToken } from "../auth/session.js";
 import { pausesSiblingConnections, resolveJoinIdentity, startsWatchingNothing } from "./joinIdentity.js";
 import { createAutoLayer, type AutoLayer } from "./autoLayer.js";
@@ -63,6 +65,8 @@ interface ConnectionState {
   /** True when `userId` came from a signed desktop session rather than the client's word;
    *  such a connection can't present under any other id (see start-presenting). */
   isVerified: boolean;
+  /** Let in as a member of the server without being in the call: may watch, not present. */
+  spectatorOnly: boolean;
   /** Slot this connection broadcasts on, or null if it isn't presenting. */
   presenterSlot: number | null;
   /**
@@ -111,6 +115,7 @@ function getState(ws: WebSocket): ConnectionState {
     state = {
       roomId: null,
       userId: null,
+      spectatorOnly: false,
       isVerified: false,
       presenterSlot: null,
       selectedSlot: SLOT_PRESENTER,
@@ -137,9 +142,38 @@ function getState(ws: WebSocket): ConnectionState {
  */
 async function sendActiveBroadcasts(ws: WebSocket, onlyRoomId: string | null): Promise<void> {
   const rooms = roomManager.allRooms().filter((room) => onlyRoomId === null || room.id === onlyRoomId);
+  send(ws, { kind: "active-broadcasts", broadcasts: await describeBroadcasts(rooms) });
+}
+
+/**
+ * The phone's list: the lives in channels of servers the user belongs to (all of them for
+ * an admin). Desktop voice rooms are left out -- those require a seat in the room.
+ */
+export async function listLivesForMember(userId: string): Promise<ActiveBroadcast[]> {
+  const live = roomManager.allRooms().filter((room) => room.streams.length > 0 && voiceRoomIdOfLive(room.id) === null);
+  const visible = await Promise.all(
+    live.map(async (room) => {
+      const guildId = await membership.channelGuild(room.id);
+      const allowed = isAdmin(userId) || (guildId !== null && (await membership.isMember(guildId, userId)));
+      return allowed ? { room, guildId: guildId ?? room.guildId } : null;
+    }),
+  );
+  const rooms = visible.flatMap((entry) => (entry ? [entry] : []));
+  // The server's real id, not the one some client claimed when the room was created.
+  const broadcasts = await describeBroadcasts(rooms.map((entry) => entry.room));
+  const guildOf = new Map(rooms.map((entry) => [entry.room.id, entry.guildId]));
+  return Promise.all(
+    broadcasts.map(async (broadcast) => {
+      const guildId = guildOf.get(broadcast.roomId) ?? null;
+      return { ...broadcast, guildId, guildName: await resolveGuildName(guildId) };
+    }),
+  );
+}
+
+async function describeBroadcasts(rooms: Room[]): Promise<ActiveBroadcast[]> {
   const entries = rooms.flatMap((room) => room.streams.map((stream) => ({ room, stream })));
 
-  const broadcasts = await Promise.all(
+  return Promise.all(
     entries.map(async ({ room, stream }) => {
       const [guildName, channelName, presenterName] = await Promise.all([
         resolveGuildName(room.guildId),
@@ -158,8 +192,6 @@ async function sendActiveBroadcasts(ws: WebSocket, onlyRoomId: string | null): P
       };
     }),
   );
-
-  send(ws, { kind: "active-broadcasts", broadcasts });
 }
 
 /** A desktop voice room is named by the app, not Discord -- and its id means nothing to Discord. */
@@ -469,9 +501,18 @@ async function handleJoin(
   // Admins skip the membership check on purpose: monitoring rooms across servers means
   // opening broadcasts in channels they are not connected to, which is the whole point
   // of the active-broadcast list.
-  if (!access && message.guildId && userId && !isAdmin(userId)) {
-    const allowed = await isUserInVoiceChannel(message.guildId, message.roomId, userId);
-    if (!allowed) {
+  // A signed session may also watch from outside the call, as long as the user belongs to
+  // the server the channel really belongs to (never the guildId the client claims).
+  let spectatorOnly = false;
+  if (!access && userId && !isAdmin(userId)) {
+    const channelGuildId = identity.verified ? await membership.channelGuild(message.roomId) : null;
+    if (channelGuildId) {
+      if (!(await membership.isMember(channelGuildId, userId))) {
+        send(ws, { kind: "error", message: "Você não faz parte do servidor desta live." });
+        return;
+      }
+      spectatorOnly = !(await isUserInVoiceChannel(channelGuildId, message.roomId, userId));
+    } else if (message.guildId && !(await isUserInVoiceChannel(message.guildId, message.roomId, userId))) {
       send(ws, { kind: "error", message: "You must be in this voice channel to join." });
       return;
     }
@@ -505,6 +546,7 @@ async function handleJoin(
   state.roomId = message.roomId;
   state.userId = userId;
   state.isVerified = identity.verified;
+  state.spectatorOnly = spectatorOnly;
   // Before anything is counted, so a hidden admin never shows up even for a moment.
   state.hidden = message.hidden === true && isAdmin(userId);
   // Recorded so the admin list can name the server a room belongs to. Only set once:
@@ -551,7 +593,7 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
       if (!state.roomId) return;
       const room = roomManager.getRoom(state.roomId);
       if (!room) return;
-      if (!canPresentIn(room.id)) {
+      if (!canPresentIn(room.id) || state.spectatorOnly) {
         send(ws, { kind: "error", message: "Não dá para transmitir aqui." });
         return;
       }

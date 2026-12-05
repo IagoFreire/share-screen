@@ -37,6 +37,15 @@ a pessoa está em outro canal recusa a entrada.
 | `SESSION_SECRET` | vazio | Assina as sessões do Janja (HMAC-SHA256, 30 dias). Mínimo de 32 caracteres. Sem ele o login do Janja responde 503, mas a Activity continua funcionando. Trocar desloga todo mundo |
 | `DESKTOP_REDIRECT_URI` | `http://127.0.0.1:53134/callback` | Redirect do OAuth do Janja. Precisa bater com a porta em que o app escuta e com o cadastro no Developer Portal |
 
+### App no celular (`/mobile.html`)
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `MOBILE_REDIRECT_URI` | `<PUBLIC_ORIGIN>/api/mobile/callback` | Redirect do OAuth do app do celular. Precisa ser o endereço que o celular abre e estar cadastrado no Developer Portal |
+
+O app usa o mesmo `SESSION_SECRET`. Para ver lives sem estar na call, o bot precisa estar no
+servidor da live. O módulo do LoL só funciona com o Janja aberto no PC, logado com a mesma conta.
+
 Para gerar um segredo:
 
 ```powershell
@@ -79,7 +88,8 @@ Detalhes em [HOSPEDAGEM.md](HOSPEDAGEM.md).
    exemplo `share.iagofreire.dev`). A Activity carrega pelo proxy do Discord
    (`<client-id>.discordsays.com`).
 3. **OAuth2 → Redirects**: cadastre `https://127.0.0.1` (Activity) e
-   `http://127.0.0.1:53134/callback` (Janja).
+   `http://127.0.0.1:53134/callback` (Janja) e
+   `<PUBLIC_ORIGIN>/api/mobile/callback` (app do celular).
 4. **Bot**: crie o bot, copie o token para `DISCORD_BOT_TOKEN` e adicione o bot aos servidores
    onde as lives vão rodar. Ele não usa gateway; só chama a API REST. Ele precisa ver os canais
    de voz (**View Channels** e **Connect**) para consultar os estados de voz.

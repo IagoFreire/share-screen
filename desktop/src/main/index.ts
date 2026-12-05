@@ -16,6 +16,7 @@ import { autoUpdater } from "electron-updater";
 import type { DesktopLoginResponse, StoredLogin } from "@screenshare-bot/shared";
 import { LOGIN_TIMEOUT_MS, runLoopbackLogin } from "./auth/loopbackLogin";
 import { createSessionStore } from "./auth/sessionStore";
+import { createLolBridge } from "./lol/bridge";
 import { APP_NAME, userDataPath } from "./appIdentity";
 import { APP_ICON_PATH, createAppTray, type AppTray } from "./appTray";
 import { decideCloseAction, isNotification } from "./tray";
@@ -408,6 +409,14 @@ function registerIpc(): void {
     encrypt: (text) => safeStorage.encryptString(text),
     decrypt: (data) => safeStorage.decryptString(data),
   });
+  // The LoL module (lol/bridge.ts) runs beside the window, with the same login.
+  const lolBridge = createLolBridge({
+    relayUrl: () => `${serverOrigin.replace(/^http/, "ws")}/lol`,
+    loadSession: async () =>
+      safeStorage.isEncryptionAvailable() ? ((await sessionStore.load())?.session ?? null) : null,
+    settingsPath: path.join(app.getPath("userData"), "lol.json"),
+  });
+  lolBridge.start().catch((error: unknown) => console.error("LoL bridge failed to start:", error));
   let loginInProgress: Promise<StoredLogin> | null = null;
   let loginAbort: AbortController | null = null;
 
@@ -428,6 +437,7 @@ function registerIpc(): void {
       })
         .then(async (login) => {
           if (safeStorage.isEncryptionAvailable()) await sessionStore.save(login);
+          lolBridge.reconnect();
           showMainWindow();
           return login;
         })
@@ -452,6 +462,7 @@ function registerIpc(): void {
   ipcMain.handle("desktop:logout", async (event) => {
     assertTrustedSender(event);
     await sessionStore.clear();
+    lolBridge.reconnect();
   });
 }
 

@@ -6,6 +6,8 @@ import { exchangeCodeForToken, fetchDiscordUser } from "./auth/discordOAuth.js";
 import { createDesktopRouter } from "./routes/desktopRoutes.js";
 import { createVoiceLocator, VoiceLookupError } from "./auth/voiceLocator.js";
 import { resolveChannelName } from "./auth/discordNames.js";
+import { createMobileRouter } from "./routes/mobileRoutes.js";
+import { listLivesForMember } from "./ws/relay.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
@@ -38,6 +40,29 @@ function createDesktopApi(): express.RequestHandler {
     exchangeCode: (code) => exchangeCodeForToken(code, config.desktopRedirectUri),
     fetchUser: fetchDiscordUser,
     locateVoice: (userId) => voiceLocator.locate(userId),
+    now: Date.now,
+    secret: config.sessionSecret,
+  });
+}
+
+/** The phone PWA's API; needs the same session secret as the desktop app. */
+function createMobileApi(): express.RequestHandler {
+  try {
+    assertSessionConfigured();
+    assertDiscordOAuthConfigured();
+  } catch (error) {
+    console.warn(`Mobile login disabled: ${(error as Error).message}`);
+    return (_req, res) => {
+      res.status(503).json({ error: "mobile-login-not-configured" });
+    };
+  }
+
+  return createMobileRouter({
+    clientId: config.discordClientId,
+    redirectUri: config.mobileRedirectUri,
+    exchangeCode: (code) => exchangeCodeForToken(code, config.mobileRedirectUri),
+    fetchUser: fetchDiscordUser,
+    listLives: listLivesForMember,
     now: Date.now,
     secret: config.sessionSecret,
   });
@@ -98,6 +123,7 @@ export function createApp(): Express {
   });
 
   app.use("/api/desktop", createDesktopApi());
+  app.use("/api/mobile", createMobileApi());
 
   app.use(express.static(clientDistPath));
   app.get("*", (_req, res) => {

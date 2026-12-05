@@ -66,6 +66,10 @@ export const config = {
    * the token exchange has to echo exactly this value back.
    */
   desktopRedirectUri: process.env.DESKTOP_REDIRECT_URI ?? "http://127.0.0.1:53134/callback",
+  /** Where Discord sends the phone's OAuth code; register it in the Developer Portal too. */
+  mobileRedirectUri:
+    process.env.MOBILE_REDIRECT_URI ??
+    `${(process.env.PUBLIC_ORIGIN ?? `http://localhost:${intEnv("PORT", 3001)}`).replace(/\/+$/, "")}/api/mobile/callback`,
 };
 
 export function assertDiscordOAuthConfigured(): void {
