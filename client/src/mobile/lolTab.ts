@@ -30,6 +30,9 @@ const POSITIONS: Record<string, string> = {
   utility: "Suporte",
 };
 
+/** The lane the client assigned you; "" in blind pick and ARAM, which have none. */
+const laneName = (position: string | undefined) => POSITIONS[(position ?? "").toLowerCase()] ?? "";
+
 const LOW_TIME_SECONDS = 10;
 
 /** The lane filter over the champion grid, in the League client's order. */
@@ -220,9 +223,9 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
             "span",
             {},
             member.isMe
-              ? "Você"
-              : (data.champions.get(member.championId)?.name ??
-                  POSITIONS[member.position ?? ""] ??
+              ? ["Você", laneName(member.position)].filter(Boolean).join(" · ")
+              : (data.champions.get(member.championId)?.name ||
+                  laneName(member.position) ||
                   `Jogador ${index + 1}`),
           ),
         ),
@@ -236,12 +239,14 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
     const action = champSelect.myAction;
     const isBan = action?.type === "ban";
     const verb = isBan ? "Banir" : "Escolher";
+    const myLane = laneName(champSelect.myTeam.find((member) => member.isMe)?.position);
 
     turn.className = `m-turn${action?.inProgress ? (isBan ? " is-ban" : " is-pick") : ""}`;
     turn.replaceChildren(
       h(
         "div",
         { class: "m-turn-text" },
+        myLane ? h("em", { class: "m-turn-lane" }, `Sua rota: ${myLane}`) : null,
         h("strong", {}, action ? (action.inProgress ? `Sua vez de ${verb.toLowerCase()}` : "Aguarde sua vez") : "Tudo pronto"),
         h("span", {}, action?.inProgress ? "Toque num campeão e confirme" : action ? "Você já pode mostrar sua escolha" : "Sua escolha está confirmada"),
       ),

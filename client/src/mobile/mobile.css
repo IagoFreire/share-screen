@@ -502,6 +502,17 @@ button.m-card:active {
 .m-turn-text strong {
   font-size: 17px;
 }
+/* The lane the match gave you, above whose turn it is. */
+.m-turn-lane {
+  margin-bottom: 2px;
+  color: var(--m-text);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
 .m-turn-text span {
   color: var(--m-dim);
   font-size: 13px;
