@@ -9,22 +9,19 @@ const REFRESH_INTERVAL_MS = 5000;
 /** The top bar (back button, who is live) fades after this long without a touch. */
 const BAR_IDLE_MS = 3000;
 
-/** iPhone and iPad (iPadOS reports itself as a Mac with a touch screen). */
-const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-
 type LockableOrientation = ScreenOrientation & { lock?(orientation: string): Promise<void>; unlock?(): void };
 
 /**
- * Landscape for the player. Android lets a page go fullscreen and lock the rotation;
- * iPhone allows neither, so there the player is turned 90 degrees in CSS
- * (.m-theater.is-rotated) whenever the phone is held upright.
+ * Landscape for the player. Android lets a page go fullscreen and lock the rotation.
+ * iPhone allows neither: there the video stays centred while the phone is upright and
+ * fills the screen once the phone turns (if its rotation lock is off).
  */
 async function enterLandscape(stage: HTMLElement): Promise<void> {
   try {
     if (stage.requestFullscreen && !document.fullscreenElement) await stage.requestFullscreen({ navigationUI: "hide" });
     await (screen.orientation as LockableOrientation | undefined)?.lock?.("landscape");
   } catch {
-    // Not supported (iPhone, desktop): the CSS rotation covers it.
+    // Not supported (iPhone, desktop): the page follows the phone's own rotation.
   }
 }
 
@@ -55,23 +52,9 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
   const stageHead = h("div", { class: "m-theater-bar" });
   const playerHost = h("div", { class: "m-player" });
   const playerStatus = h("p", { class: "m-theater-status" });
-  // iOS always shows its status bar (the clock) while the page is upright, and the page
-  // stays upright when the phone's rotation lock is on: only turning that off hides it.
-  const rotationHint = h(
-    "p",
-    { class: "m-theater-hint" },
-    "Para esconder a barra do iPhone, desative o Bloqueio de Rotação na Central de Controle.",
-  );
-  rotationHint.hidden = !IS_IOS;
-  const stage = h("div", { class: "m-theater" }, playerHost, stageHead, rotationHint, playerStatus);
+  const stage = h("div", { class: "m-theater" }, playerHost, stageHead, playerStatus);
   stage.hidden = true;
-  const portrait = window.matchMedia("(orientation: portrait)");
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
-
-  /** Turns the player in CSS only while the phone is upright and the lock didn't take. */
-  function syncRotation(): void {
-    stage.classList.toggle("is-rotated", !stage.hidden && portrait.matches);
-  }
 
   function wake(): void {
     stage.classList.remove("is-idle");
@@ -79,7 +62,6 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
     idleTimer = setTimeout(() => stage.classList.add("is-idle"), BAR_IDLE_MS);
   }
 
-  portrait.addEventListener("change", syncRotation);
   stage.addEventListener("pointerdown", wake);
   // Android's back gesture leaves fullscreen first: treat it as "Voltar".
   document.addEventListener("fullscreenchange", () => {
@@ -95,7 +77,6 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
     list.hidden = false;
     clearTimeout(idleTimer);
     document.body.classList.remove("no-scroll");
-    syncRotation();
     exitLandscape();
   }
 
@@ -106,8 +87,7 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
     stage.hidden = false;
     document.body.classList.add("no-scroll");
     // Still inside the tap, which fullscreen and the orientation lock both require.
-    void enterLandscape(stage).finally(syncRotation);
-    syncRotation();
+    void enterLandscape(stage);
     wake();
     playerStatus.textContent = "";
     const presenter = broadcast.presenterName ?? "Alguém";
