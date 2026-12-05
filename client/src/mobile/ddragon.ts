@@ -22,9 +22,16 @@ export interface RuneStyle {
   rows: Rune[][];
 }
 
+export interface SummonerSpell {
+  id: number;
+  name: string;
+  icon: string;
+}
+
 export interface GameData {
   champions: Map<number, Champion>;
   styles: RuneStyle[];
+  spells: Map<number, SummonerSpell>;
 }
 
 interface RawRune {
@@ -42,9 +49,10 @@ async function getJson<T>(url: string): Promise<T> {
 export async function loadGameData(): Promise<GameData> {
   const [version] = await getJson<string[]>(`${BASE}/api/versions.json`);
   const data = `${BASE}/cdn/${version}/data/pt_BR`;
-  const [champions, styles] = await Promise.all([
+  const [champions, styles, spells] = await Promise.all([
     getJson<{ data: Record<string, { key: string; id: string; name: string }> }>(`${data}/champion.json`),
     getJson<(RawRune & { slots: { runes: RawRune[] }[] })[]>(`${data}/runesReforged.json`),
+    getJson<{ data: Record<string, { key: string; name: string; image: { full: string } }> }>(`${data}/summoner.json`),
   ]);
   const rune = (raw: RawRune): Rune => ({ id: raw.id, name: raw.name, icon: `${BASE}/cdn/img/${raw.icon}` });
 
@@ -60,5 +68,11 @@ export async function loadGameData(): Promise<GameData> {
       ]),
     ),
     styles: styles.map((style) => ({ ...rune(style), rows: style.slots.map((slot) => slot.runes.map(rune)) })),
+    spells: new Map(
+      Object.values(spells.data).map((spell) => [
+        Number(spell.key),
+        { id: Number(spell.key), name: spell.name, icon: `${BASE}/cdn/${version}/img/spell/${spell.image.full}` },
+      ]),
+    ),
   };
 }

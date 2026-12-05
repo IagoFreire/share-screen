@@ -50,6 +50,11 @@ export function parseCommand(value: unknown): LolCommand | null {
     case "select-rune-page":
     case "delete-rune-page":
       return isId(command.id) ? { kind: command.kind, id: command.id } : null;
+    case "set-spells": {
+      const { spell1Id, spell2Id } = command;
+      if (!isId(spell1Id) || !isId(spell2Id) || spell1Id === 0 || spell2Id === 0 || spell1Id === spell2Id) return null;
+      return { kind: command.kind, spell1Id, spell2Id };
+    }
     default:
       return null;
   }
@@ -89,5 +94,10 @@ export async function runCommand(
       return call(request, "PUT", "/lol-perks/v1/currentpage", command.id);
     case "delete-rune-page":
       return call(request, "DELETE", `/lol-perks/v1/pages/${command.id}`);
+    case "set-spells":
+      return call(request, "PATCH", "/lol-champ-select/v1/session/my-selection", {
+        spell1Id: command.spell1Id,
+        spell2Id: command.spell2Id,
+      });
   }
 }

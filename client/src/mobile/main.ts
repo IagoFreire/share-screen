@@ -2,12 +2,12 @@ import "../ui/app.css";
 import "./mobile.css";
 import type { LolState, StoredLogin } from "@screenshare-bot/shared";
 import { avatar, h, icon } from "../desktop/dom.js";
+import { APP_VERSION, clearCacheAndReload, watchForUpdates } from "./appVersion.js";
 import { loadGameData } from "./ddragon.js";
-import { ICON_LIVES, ICON_MATCH, ICON_RUNES } from "./icons.js";
+import { ICON_LIVES, ICON_MATCH } from "./icons.js";
 import { createLivesTab } from "./livesTab.js";
 import { connectLol } from "./lolSocket.js";
 import { createLolTab } from "./lolTab.js";
-import { createRunesTab } from "./runesTab.js";
 
 /** Entry point for mobile.html, the installable phone app. */
 
@@ -66,7 +66,7 @@ interface Tab {
 async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
   root.replaceChildren(h("p", { class: "m-status" }, "Carregando…"));
   // The lives work even if Data Dragon is unreachable; only names and icons are missing.
-  const data = await loadGameData().catch(() => ({ champions: new Map(), styles: [] }));
+  const data = await loadGameData().catch(() => ({ champions: new Map(), styles: [], spells: new Map() }));
   const name = login.user.globalName ?? login.user.username;
 
   let state: LolState | null = null;
@@ -92,7 +92,6 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
     pc.textContent = hostOnline ? "PC conectado" : "PC desconectado";
     matchDot.hidden = !(state?.readyCheck || state?.champSelect?.myAction?.inProgress);
     lol.show(state, hostOnline);
-    runes.show(state?.runePages ?? [], hostOnline && (state?.clientOpen ?? false));
   }
 
   const protocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -114,12 +113,10 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
   });
 
   const lol = createLolTab(data, socket.command);
-  const runes = createRunesTab(data, socket.command);
   const lives = createLivesTab(login, logOut);
   const tabs: Tab[] = [
     { key: "lives", label: "Lives", title: "Ao vivo", svg: ICON_LIVES, element: lives.element },
     { key: "lol", label: "Partida", title: "Partida", svg: ICON_MATCH, element: lol.element },
-    { key: "runes", label: "Runas", title: "Runas", svg: ICON_RUNES, element: runes.element },
   ];
   const buttons = tabs.map((tab) =>
     h(
@@ -149,7 +146,15 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
     "div",
     { class: "m-menu" },
     h("p", {}, `Conectado como ${name}`),
+    h("button", { class: "is-neutral", type: "button", onClick: () => void clearCacheAndReload() }, "Limpar cache e recarregar"),
     h("button", { type: "button", onClick: () => logOut() }, "Sair da conta"),
+    h("p", { class: "m-menu-version" }, `Versão ${APP_VERSION}`),
+  );
+  // Never mid-pick, mid-answer, mid-live or mid-edit: those wait for the next check.
+  watchForUpdates(
+    () =>
+      state?.champSelect != null ||
+      document.querySelector(".m-ready:not([hidden]), .m-theater:not([hidden]), .m-editor") !== null,
   );
   menu.hidden = true;
   document.addEventListener("click", (event) => {
@@ -229,7 +234,8 @@ const buzz = createBuzzer();
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("#app root element not found.");
-void navigator.serviceWorker?.register("/sw.js");
+// updateViaCache "none": the browser always asks the relay for sw.js itself.
+void navigator.serviceWorker?.register("/sw.js", { updateViaCache: "none" });
 // The login can also arrive as a same-page hash change (a tab already on mobile.html).
 window.addEventListener("hashchange", () => {
   if (window.location.hash.startsWith("#login=")) window.location.reload();

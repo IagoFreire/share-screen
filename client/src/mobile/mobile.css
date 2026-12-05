@@ -133,6 +133,19 @@ select {
 .m-menu button:active {
   background: var(--m-red-soft);
 }
+.m-menu button.is-neutral {
+  color: var(--m-text);
+}
+.m-menu button.is-neutral:active {
+  background: var(--m-raised);
+}
+.m-menu .m-menu-version {
+  margin: 8px 10px 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--m-line);
+  color: var(--m-dim);
+  font-size: 11px;
+}
 
 /* --- Layout --- */
 .m-main {
@@ -957,4 +970,94 @@ button.m-card:active {
 }
 .m-lane:active {
   transform: scale(0.96);
+}
+
+/* --- Runes in champion select --- */
+.m-runes-panel {
+  margin-top: 8px;
+  padding-bottom: 80px;
+}
+.m-runes-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+/* Suggestions side by side, swiped like the client's carousel. */
+.m-recs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(150px, 46%);
+  gap: 8px;
+  margin: 0 -12px;
+  padding: 2px 12px 6px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.m-recs::-webkit-scrollbar {
+  display: none;
+}
+.m-rec {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 8px;
+  padding: 14px 10px 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--m-surface);
+  color: var(--m-text);
+  text-align: center;
+  scroll-snap-align: start;
+  transition: border-color 150ms linear, transform 120ms var(--m-ease);
+}
+.m-rec:active {
+  transform: scale(0.98);
+}
+.m-rec.is-active {
+  border-color: var(--m-blurple);
+  background: linear-gradient(rgba(88, 101, 242, 0.18), var(--m-surface) 70%);
+}
+.m-rec-keystone {
+  width: 56px;
+  height: 56px;
+}
+.m-rec-styles {
+  display: flex;
+  gap: 6px;
+}
+.m-rec-styles img {
+  width: 22px;
+  height: 22px;
+}
+.m-rec strong {
+  font-size: 13px;
+  line-height: 1.25;
+}
+.m-rec-state {
+  width: 100%;
+  padding: 6px 0;
+  border-radius: 8px;
+  background: var(--m-raised);
+  color: var(--m-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.m-rec.is-active .m-rec-state {
+  background: var(--m-blurple);
+  color: #fff;
+}
+.m-spells {
+  display: inline-flex;
+  gap: 4px;
+}
+.m-spells img {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.m-spells.is-small img {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
 }

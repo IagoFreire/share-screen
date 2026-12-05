@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
@@ -5,12 +6,40 @@ import { defineConfig } from "vite";
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const clientRoot = fileURLToPath(new URL(".", import.meta.url));
 
+/**
+ * This build's version, shown in the phone app's menu and compared with the relay's
+ * version.json to know when an open page is out of date: the date and time of the
+ * build plus the commit, e.g. "2026.12.05-0415 (3833704)".
+ */
+function buildVersion(): string {
+  // Local time, as whoever builds it reads the clock.
+  const now = new Date();
+  const two = (value: number) => String(value).padStart(2, "0");
+  const stamp = `${now.getFullYear()}.${two(now.getMonth() + 1)}.${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
+  let commit = "";
+  try {
+    commit = execSync("git rev-parse --short HEAD", { cwd: fileURLToPath(new URL("..", import.meta.url)) }).toString().trim();
+  } catch {
+    // Not a git checkout: the date alone still changes with every build.
+  }
+  return commit ? `${stamp} (${commit})` : stamp;
+}
+const APP_VERSION = buildVersion();
+
 // Dev server proxies /api and /ws to the local Express+ws relay (see server/src/index.ts)
 // so `npm run dev:client` and `npm run dev:server` can run side by side during Phase 1.
 // envDir points Vite at the repo-root .env so client (VITE_*) and server share one file.
 export default defineConfig({
   envDir: repoRoot,
+  define: { __APP_VERSION__: JSON.stringify(APP_VERSION) },
   plugins: [
+    {
+      // What an open phone page asks to learn whether a newer build is out.
+      name: "screenshare-bot:version-file",
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ version: APP_VERSION }) });
+      },
+    },
     {
       // Discord's Activity proxy caches aggressively, and Vite's dev URLs are stable
       // (/src/ui/styles.css, /@fs/..., etc). That combination repeatedly pinned stale

@@ -2,6 +2,7 @@ import type { LolChampSelect, LolCommand, LolState } from "@screenshare-bot/shar
 import { h, icon } from "../desktop/dom.js";
 import type { GameData } from "./ddragon.js";
 import { ICON_MATCH, ICON_PC, ICON_SEARCHING } from "./icons.js";
+import { createRunesPanel } from "./runesPanel.js";
 
 /** Match found, bans and picks. */
 
@@ -93,7 +94,10 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
   const grid = h("div", { class: "m-grid" });
   const confirm = h("button", { class: "m-button is-block", type: "button", onClick: () => lockIn() });
   const dock = h("div", { class: "m-dock" }, confirm);
-  const draft = h("div", {}, turn, teams, bans, searchBar, grid, dock);
+  // Runes come after the grid: while picking, the grid matters; once locked in, the
+  // grid is gone and the runes sit right under the teams.
+  const runesPanel = createRunesPanel(data, send);
+  const draft = h("div", {}, turn, teams, bans, searchBar, grid, runesPanel.element, dock);
   const element = h(
     "section",
     {},
@@ -251,8 +255,10 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
     bans.hidden = champSelect.bans.length === 0;
 
     searchBar.hidden = !action;
+    grid.hidden = !action;
     renderLanes(action);
-    dock.hidden = !action;
+    // A rune page being edited brings its own "Salvar" button to the same spot.
+    dock.hidden = !action || runesPanel.isEditing();
     confirm.className = `m-button is-block ${isBan ? "is-danger" : "is-primary"}`;
     const chosen = action?.championId ? data.champions.get(action.championId)?.name : null;
     confirm.textContent = chosen ? `${verb} ${chosen}` : `${verb}: toque num campeão`;
@@ -301,6 +307,7 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
       renderPhase(state, hostOnline);
       renderReadyCheck(hostOnline ? state : null);
       renderDraft();
+      runesPanel.show(champSelect, state?.runePages ?? [], hostOnline && (state?.clientOpen ?? false));
     },
   };
 }

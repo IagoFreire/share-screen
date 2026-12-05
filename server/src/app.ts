@@ -15,6 +15,7 @@ const DISCORD_API_BASE = "https://discord.com/api/v10";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Built client bundle (client/dist), served as static files so the relay is a single process/port.
 const clientDistPath = path.resolve(__dirname, "../../client/dist");
+const NO_STORE = { "Cache-Control": "no-store, max-age=0", "CDN-Cache-Control": "no-store" };
 
 /**
  * The desktop app's API, or -- when SESSION_SECRET is missing -- a stub that says so.
@@ -128,9 +129,20 @@ export function createApp(): Express {
   app.use("/api/mobile", createMobileApi());
 
   // `extensions` lets each page open without ".html" (/mobile for mobile.html).
-  app.use(express.static(clientDistPath, { extensions: ["html"] }));
+  // Pages and the files that say which build is current are never kept by the browser
+  // or a CDN, so a new build reaches everyone at once; the bundles they point to have
+  // the content hash in their name and can be kept forever.
+  app.use(
+    express.static(clientDistPath, {
+      extensions: ["html"],
+      setHeaders: (res, filePath) => {
+        if (/[\\/]assets[\\/]/.test(filePath)) res.set("Cache-Control", "public, max-age=31536000, immutable");
+        else res.set(NO_STORE);
+      },
+    }),
+  );
   app.get("*", (_req, res) => {
-    res.sendFile(path.join(clientDistPath, "index.html"));
+    res.set(NO_STORE).sendFile(path.join(clientDistPath, "index.html"));
   });
 
   return app;

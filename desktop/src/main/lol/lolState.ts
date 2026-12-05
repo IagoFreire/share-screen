@@ -1,4 +1,11 @@
-import type { LolActionType, LolChampSelect, LolChampSelectAction, LolRunePage, LolState } from "@screenshare-bot/shared";
+import type {
+  LolActionType,
+  LolChampSelect,
+  LolChampSelectAction,
+  LolRecommendedPage,
+  LolRunePage,
+  LolState,
+} from "@screenshare-bot/shared";
 import type { LcuRequest } from "./lcu";
 
 /** Reads the client's current situation and shapes it into the LolState the phone draws. */
@@ -40,6 +47,7 @@ function myAction(session: Raw, cellId: number): LolChampSelectAction | null {
 export function mapChampSelect(session: unknown, pickable: unknown, bannable: unknown): LolChampSelect | null {
   if (!isRaw(session) || !Array.isArray(session.myTeam)) return null;
   const cellId = num(session.localPlayerCellId);
+  const me = list(session.myTeam).find((member) => member.cellId === cellId);
   const timer = isRaw(session.timer) ? session.timer : {};
   const action = myAction(session, cellId);
 
@@ -63,7 +71,59 @@ export function mapChampSelect(session: unknown, pickable: unknown, bannable: un
     theirTeam: list(session.theirTeam).map((member) => num(member.championId)),
     bans,
     availableIds: allowed.filter((id) => !taken.has(id)),
+    mySpells: [num(me?.spell1Id), num(me?.spell2Id)],
+    recommended: [],
   };
+}
+
+const RUNE_PAGE_PERKS = 9;
+
+/** The client's suggested pages; only complete ones, since the phone saves them as they are. */
+export function mapRecommended(body: unknown): LolRecommendedPage[] {
+  return list(body)
+    .map((page) => {
+      const keystone = isRaw(page.keystone) ? page.keystone : {};
+      return {
+        label: str(keystone.recommendationDescriptor) || str(page.primaryRecommendationAttribute),
+        primaryStyleId: num(page.primaryPerkStyleId),
+        subStyleId: num(page.secondaryPerkStyleId),
+        selectedPerkIds: list(page.perks).map((perk) => num(perk.id)),
+        spellIds: ids(page.summonerSpellIds),
+      };
+    })
+    .filter(
+      (page) =>
+        page.primaryStyleId > 0 &&
+        page.subStyleId > 0 &&
+        page.selectedPerkIds.length === RUNE_PAGE_PERKS &&
+        page.selectedPerkIds.every((id) => id > 0),
+    );
+}
+
+/** Summoner's Rift, when the game's map can't be read. */
+const DEFAULT_MAP_ID = 11;
+/**
+ * Suggestions only change with the champion, lane or map, but the state is read every
+ * second: keep the last answer instead of asking the client each time.
+ */
+let recommendedCache: { key: string; pages: LolRecommendedPage[] } | null = null;
+
+async function readRecommended(request: LcuRequest, champSelect: LolChampSelect): Promise<LolRecommendedPage[]> {
+  const me = champSelect.myTeam.find((member) => member.isMe);
+  if (!me?.championId) return [];
+  // Blind and ARAM have no assigned lane; the client files those suggestions under NONE.
+  const position = me.position || "NONE";
+  const gameflow = await get(request, "/lol-gameflow/v1/session");
+  const gameData = isRaw(gameflow) && isRaw(gameflow.gameData) ? gameflow.gameData : {};
+  const mapId = (isRaw(gameData.queue) ? num(gameData.queue.mapId) : 0) || DEFAULT_MAP_ID;
+  const key = `${me.championId}:${position}:${mapId}`;
+  if (recommendedCache?.key === key) return recommendedCache.pages;
+
+  const pages = mapRecommended(
+    await get(request, `/lol-perks/v1/recommended-pages/champion/${me.championId}/position/${position}/map/${mapId}`),
+  );
+  recommendedCache = { key, pages };
+  return pages;
 }
 
 export function mapRunePages(body: unknown): LolRunePage[] {
@@ -105,6 +165,9 @@ export async function readLolState(
       get(request, "/lol-champ-select/v1/bannable-champion-ids"),
     ]);
     champSelect = mapChampSelect(session, pickable, bannable);
+    if (champSelect) champSelect = { ...champSelect, recommended: await readRecommended(request, champSelect) };
+  } else {
+    recommendedCache = null;
   }
 
   return { clientOpen: true, phase, autoAccept, readyCheck, champSelect, runePages };

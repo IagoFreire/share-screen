@@ -27,6 +27,18 @@ export interface LolChampSelectAction {
   inProgress: boolean;
 }
 
+/** One of the client's suggested setups for the chosen champion and lane (the "Recomendador"). */
+export interface LolRecommendedPage {
+  /** The client's own short description, e.g. "Escudo e cura e Mana". */
+  label: string;
+  primaryStyleId: number;
+  subStyleId: number;
+  /** Keystone, 3 primary, 2 secondary and 3 stat shards, like LolRunePage. */
+  selectedPerkIds: number[];
+  /** The two summoner spells that go with it. */
+  spellIds: number[];
+}
+
 export interface LolChampSelect {
   timerPhase: string;
   secondsLeft: number;
@@ -37,6 +49,10 @@ export interface LolChampSelect {
   bans: number[];
   /** Champions allowed for myAction, as the client reports them. */
   availableIds: number[];
+  /** This player's two summoner spells; 0 for one not chosen. */
+  mySpells: number[];
+  /** Suggestions for the champion this player picked or is showing; empty before that. */
+  recommended: LolRecommendedPage[];
 }
 
 export interface LolState {
@@ -65,7 +81,8 @@ export type LolCommand =
   | { kind: "champ-action"; actionId: number; championId: number; lock: boolean }
   | { kind: "save-rune-page"; page: LolRunePageDraft }
   | { kind: "select-rune-page"; id: number }
-  | { kind: "delete-rune-page"; id: number };
+  | { kind: "delete-rune-page"; id: number }
+  | { kind: "set-spells"; spell1Id: number; spell2Id: number };
 
 export type LolRole = "host" | "remote";
 

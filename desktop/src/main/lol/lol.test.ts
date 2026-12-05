@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { parseCommand } from "./commands";
 import { parseInstallPath, parseLockfile } from "./lcu";
-import { mapChampSelect } from "./lolState";
+import { mapChampSelect, mapRecommended } from "./lolState";
 
 describe("lockfile", () => {
   test("reads port and password", () => {
@@ -20,6 +20,12 @@ describe("lockfile", () => {
 });
 
 describe("parseCommand", () => {
+  test("accepts two different summoner spells and nothing else", () => {
+    expect(parseCommand({ kind: "set-spells", spell1Id: 4, spell2Id: 14 })).toEqual({ kind: "set-spells", spell1Id: 4, spell2Id: 14 });
+    expect(parseCommand({ kind: "set-spells", spell1Id: 4, spell2Id: 4 })).toBeNull();
+    expect(parseCommand({ kind: "set-spells", spell1Id: 4, spell2Id: "14" })).toBeNull();
+  });
+
   test("refuses an id that could change the request path", () => {
     expect(parseCommand({ kind: "delete-rune-page", id: "1/../x" })).toBeNull();
     expect(parseCommand({ kind: "champ-action", actionId: -1, championId: 1, lock: true })).toBeNull();
@@ -55,5 +61,42 @@ describe("mapChampSelect", () => {
     expect(result?.myAction).toEqual({ id: 2, type: "ban", championId: 0, inProgress: true });
     expect(result?.availableIds).toEqual([11]);
     expect(result?.secondsLeft).toBe(25);
+  });
+});
+
+describe("recommended pages", () => {
+  const perks = [8112, 8139, 8138, 8135, 8226, 8210, 5008, 5008, 5011].map((id) => ({ id }));
+
+  test("keeps complete suggestions with their spells and label", () => {
+    const pages = mapRecommended([
+      {
+        keystone: { id: 8112, recommendationDescriptor: "Dano explosivo" },
+        perks,
+        primaryPerkStyleId: 8100,
+        secondaryPerkStyleId: 8200,
+        summonerSpellIds: [4, 14],
+      },
+      { keystone: {}, perks: perks.slice(0, 6), primaryPerkStyleId: 8100, secondaryPerkStyleId: 8200 },
+    ]);
+
+    expect(pages).toEqual([
+      {
+        label: "Dano explosivo",
+        primaryStyleId: 8100,
+        subStyleId: 8200,
+        selectedPerkIds: perks.map((perk) => perk.id),
+        spellIds: [4, 14],
+      },
+    ]);
+  });
+
+  test("reads this player's summoner spells from the draft", () => {
+    const result = mapChampSelect(
+      { localPlayerCellId: 1, myTeam: [{ cellId: 1, championId: 103, spell1Id: 4, spell2Id: 14 }], theirTeam: [], actions: [] },
+      [],
+      [],
+    );
+
+    expect(result?.mySpells).toEqual([4, 14]);
   });
 });
