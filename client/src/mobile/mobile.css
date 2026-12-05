@@ -854,3 +854,91 @@ button.m-card:active {
 .m-editor + .m-dock {
   bottom: calc(64px + var(--m-bottom));
 }
+
+/* --- Live player: fullscreen, landscape --- */
+.m-theater {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #000;
+}
+/* iPhone held upright: lay the player on its side so the video fills the screen.
+   Rotated about the top-left corner and moved one screen width right, it covers the
+   viewport exactly, with the screen's height as its width. */
+.m-theater.is-rotated {
+  inset: auto;
+  top: 0;
+  left: 100vw;
+  left: 100dvw;
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  height: 100dvw;
+  transform-origin: top left;
+  transform: rotate(90deg);
+}
+.m-theater .m-player {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  aspect-ratio: auto;
+}
+.m-theater .player {
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The theater is already fullscreen; the player's own toggle would fight it. */
+.m-theater #fullscreen-btn {
+  display: none;
+}
+.m-theater-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 28px
+    max(14px, env(safe-area-inset-left));
+  background: linear-gradient(rgba(0, 0, 0, 0.75), transparent);
+  transition: opacity 250ms var(--m-ease);
+}
+.m-theater.is-rotated .m-theater-bar {
+  padding: 10px 14px 28px max(14px, env(safe-area-inset-top));
+}
+.m-theater.is-idle .m-theater-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+.m-theater-bar .m-card-text span {
+  color: rgba(255, 255, 255, 0.7);
+}
+.m-theater-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 14px 0 8px;
+  border: 0;
+  border-radius: 20px;
+  background: rgba(30, 31, 34, 0.8);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-weight: 600;
+}
+.m-theater-back:active {
+  background: var(--m-raised);
+}
+.m-theater-status {
+  position: absolute;
+  inset: auto 0 12px 0;
+  z-index: 1;
+  margin: 0;
+  color: var(--m-muted);
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+.m-theater-status:empty {
+  display: none;
+}
