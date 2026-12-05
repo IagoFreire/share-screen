@@ -26,6 +26,8 @@ export interface SummonerSpell {
   id: number;
   name: string;
   icon: string;
+  /** Game modes it can be taken in, e.g. CLASSIC (Summoner's Rift) or ARAM. */
+  modes: string[];
 }
 
 export interface GameData {
@@ -52,7 +54,9 @@ export async function loadGameData(): Promise<GameData> {
   const [champions, styles, spells] = await Promise.all([
     getJson<{ data: Record<string, { key: string; id: string; name: string }> }>(`${data}/champion.json`),
     getJson<(RawRune & { slots: { runes: RawRune[] }[] })[]>(`${data}/runesReforged.json`),
-    getJson<{ data: Record<string, { key: string; name: string; image: { full: string } }> }>(`${data}/summoner.json`),
+    getJson<{ data: Record<string, { key: string; name: string; modes: string[]; image: { full: string } }> }>(
+      `${data}/summoner.json`,
+    ),
   ]);
   const rune = (raw: RawRune): Rune => ({ id: raw.id, name: raw.name, icon: `${BASE}/cdn/img/${raw.icon}` });
 
@@ -71,7 +75,12 @@ export async function loadGameData(): Promise<GameData> {
     spells: new Map(
       Object.values(spells.data).map((spell) => [
         Number(spell.key),
-        { id: Number(spell.key), name: spell.name, icon: `${BASE}/cdn/${version}/img/spell/${spell.image.full}` },
+        {
+          id: Number(spell.key),
+          name: spell.name,
+          icon: `${BASE}/cdn/${version}/img/spell/${spell.image.full}`,
+          modes: spell.modes,
+        },
       ]),
     ),
   };

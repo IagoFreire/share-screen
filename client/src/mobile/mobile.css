@@ -1061,3 +1061,80 @@ button.m-card:active {
   height: 22px;
   border-radius: 5px;
 }
+
+/* --- Summoner spells --- */
+.m-spell-slots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.m-spell-slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--m-surface);
+  color: var(--m-text);
+  font-weight: 600;
+  text-align: left;
+}
+.m-spell-slot.is-active {
+  border-color: var(--m-blurple);
+}
+.m-spell-slot img,
+.m-spell-empty {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: var(--m-raised);
+}
+.m-spell-slot span {
+  display: grid;
+  font-size: 14px;
+}
+.m-spell-slot small {
+  color: var(--m-dim);
+  font-size: 11px;
+}
+.m-spell-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 6px;
+  margin-top: 8px;
+  padding: 12px 8px;
+  border-radius: 12px;
+  background: var(--m-surface);
+  animation: m-fade 150ms var(--m-ease);
+}
+.m-spell {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--m-muted);
+  font-size: 11px;
+}
+.m-spell img {
+  width: 44px;
+  height: 44px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+}
+.m-spell span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-spell.is-selected img {
+  border-color: var(--m-blurple);
+}
+.m-spell.is-selected {
+  color: var(--m-text);
+}

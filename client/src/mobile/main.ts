@@ -4,6 +4,7 @@ import type { LolState, StoredLogin } from "@screenshare-bot/shared";
 import { avatar, h, icon } from "../desktop/dom.js";
 import { APP_VERSION, clearCacheAndReload, watchForUpdates } from "./appVersion.js";
 import { loadGameData } from "./ddragon.js";
+import { createMatchHaptics } from "./haptics.js";
 import { ICON_LIVES, ICON_MATCH } from "./icons.js";
 import { createLivesTab } from "./livesTab.js";
 import { connectLol } from "./lolSocket.js";
@@ -100,7 +101,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
       const found = next.readyCheck?.response === "None" && !state?.readyCheck;
       const draftStarted = next.champSelect !== null && !state?.champSelect;
       state = next;
-      buzz.update(next.readyCheck?.response === "None");
+      haptics.update(next);
       if (found || draftStarted) select("lol");
       render();
     },
@@ -195,42 +196,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
   render();
 }
 
-/** Hard enough for a phone on the table: the League client gives 10 seconds to answer. */
-const BUZZ_PATTERN = [600, 200, 600, 200, 600];
-const BUZZ_EVERY_MS = 2500;
-/** Stops on its own even if the answer never arrives. */
-const BUZZ_FOR_MS = 12_000;
-
-/**
- * Vibrates over and over while a match waits for an answer. Android only: iPhone
- * browsers have no vibration API at all.
- */
-function createBuzzer(): { update(pending: boolean): void } {
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let startedAt = 0;
-  const stop = () => {
-    clearInterval(timer);
-    timer = undefined;
-    navigator.vibrate?.(0);
-  };
-  return {
-    update(pending) {
-      if (!pending) {
-        if (timer) stop();
-        return;
-      }
-      if (timer || !navigator.vibrate) return;
-      startedAt = Date.now();
-      navigator.vibrate(BUZZ_PATTERN);
-      timer = setInterval(() => {
-        if (Date.now() - startedAt > BUZZ_FOR_MS) stop();
-        else navigator.vibrate(BUZZ_PATTERN);
-      }, BUZZ_EVERY_MS);
-    },
-  };
-}
-
-const buzz = createBuzzer();
+const haptics = createMatchHaptics();
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("#app root element not found.");

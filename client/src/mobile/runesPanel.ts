@@ -21,14 +21,34 @@ const RECOMMENDED_PAGE_NAME = "Janja · Recomendada";
 
 const sameIds = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((id, i) => id === b[i]);
 
+/**
+ * The spells offered in the picker: those of Summoner's Rift and ARAM, the usual
+ * queues. The phone doesn't know this game's mode; the client refuses one that
+ * doesn't belong to it, and the phone shows that error.
+ */
+const PICKER_MODES = ["CLASSIC", "ARAM"];
+/** Most used first, as in the client. */
+const SPELL_ORDER = [4, 14, 12, 11, 6, 7, 21, 3, 1, 13, 32];
+
 export function createRunesPanel(data: GameData, send: (command: LolCommand) => void): RunesPanel {
   const runes = createRunesTab(data, send);
   const suggestions = h("div", { class: "m-recs" });
-  const spellsNow = h("span", { class: "m-spells is-small" });
+  const spellSlots = h("div", { class: "m-spell-slots" });
+  const spellPicker = h("div", { class: "m-spell-picker" });
+  spellPicker.hidden = true;
+  /** The slot (0 or 1) whose spell is being chosen, or null with the picker closed. */
+  let choosingSlot: number | null = null;
+  let mySpells: number[] = [];
+  const pickable = [...data.spells.values()]
+    .filter((spell) => spell.modes.some((mode) => PICKER_MODES.includes(mode)))
+    .sort((a, b) => (SPELL_ORDER.indexOf(a.id) + 1 || 99) - (SPELL_ORDER.indexOf(b.id) + 1 || 99));
   const element = h(
     "div",
     { class: "m-runes-panel" },
-    h("h2", { class: "m-section-title m-runes-title" }, h("span", {}, "Recomendadas"), spellsNow),
+    h("h2", { class: "m-section-title" }, "Feitiços"),
+    spellSlots,
+    spellPicker,
+    h("h2", { class: "m-section-title" }, "Recomendadas"),
     suggestions,
     h("h2", { class: "m-section-title" }, "Suas runas"),
     runes.element,
@@ -47,6 +67,59 @@ export function createRunesPanel(data: GameData, send: (command: LolCommand) => 
         const spell = data.spells.get(id);
         return spell ? [h("img", { src: spell.icon, alt: spell.name, title: spell.name })] : [];
       }),
+    );
+  }
+
+  /** Taking the spell that's in the other slot swaps the two, as in the client. */
+  function setSpell(slot: number, spellId: number): void {
+    const next = [...mySpells];
+    const other = slot === 0 ? 1 : 0;
+    if (next[other] === spellId) next[other] = next[slot] ?? 0;
+    next[slot] = spellId;
+    choosingSlot = null;
+    renderSpells();
+    const [spell1Id, spell2Id] = next;
+    if (spell1Id && spell2Id && spell1Id !== spell2Id && !sameIds(next, mySpells)) {
+      send({ kind: "set-spells", spell1Id, spell2Id });
+    }
+  }
+
+  function renderSpells(): void {
+    spellSlots.replaceChildren(
+      ...[0, 1].map((slot) => {
+        const spell = data.spells.get(mySpells[slot] ?? 0);
+        return h(
+          "button",
+          {
+            class: choosingSlot === slot ? "m-spell-slot is-active" : "m-spell-slot",
+            type: "button",
+            "aria-label": `Trocar feitiço ${slot === 0 ? "D" : "F"}`,
+            onClick: () => {
+              choosingSlot = choosingSlot === slot ? null : slot;
+              renderSpells();
+            },
+          },
+          spell ? h("img", { src: spell.icon, alt: "" }) : h("span", { class: "m-spell-empty" }),
+          h("span", {}, h("small", {}, slot === 0 ? "D" : "F"), spell?.name ?? "Escolher"),
+        );
+      }),
+    );
+    spellPicker.hidden = choosingSlot === null;
+    if (choosingSlot === null) return;
+    const slot = choosingSlot;
+    spellPicker.replaceChildren(
+      ...pickable.map((spell) =>
+        h(
+          "button",
+          {
+            class: mySpells[slot] === spell.id ? "m-spell is-selected" : "m-spell",
+            type: "button",
+            onClick: () => setSpell(slot, spell.id),
+          },
+          h("img", { src: spell.icon, alt: "" }),
+          h("span", {}, spell.name),
+        ),
+      ),
     );
   }
 
@@ -101,7 +174,8 @@ export function createRunesPanel(data: GameData, send: (command: LolCommand) => 
       if (key === renderedKey) return;
       renderedKey = key;
 
-      spellsNow.replaceChildren(spellIcons(champSelect.mySpells.filter((id) => id > 0), "m-spells is-small"));
+      mySpells = champSelect.mySpells;
+      renderSpells();
       suggestions.replaceChildren(
         ...(champSelect.recommended.length > 0
           ? champSelect.recommended.map((page) =>
