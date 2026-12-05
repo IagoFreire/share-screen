@@ -89,9 +89,21 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
     send({ kind: "champ-action", actionId: action.id, championId: action.championId, lock: true });
   }
 
+  /**
+   * The League client sometimes reports no bannable champions at all. Any champion can
+   * be banned, so then every one not banned yet is offered (a pick still needs the
+   * client's list: only owned champions can be picked).
+   */
+  function allowedIds(type: "pick" | "ban"): number[] {
+    const reported = champSelect?.availableIds ?? [];
+    if (type !== "ban" || reported.length > 0) return reported;
+    const banned = new Set(champSelect?.bans ?? []);
+    return [...data.champions.keys()].filter((id) => !banned.has(id));
+  }
+
   function renderGrid(): void {
     const action = champSelect?.myAction;
-    const ids = action ? (champSelect?.availableIds ?? []) : [];
+    const ids = action ? allowedIds(action.type) : [];
     // The state arrives every second (the timer); rebuilding the grid then would lose
     // the scroll position and flicker the icons.
     const key = `${action?.id}:${action?.type}:${action?.championId}:${query}:${ids.join(",")}`;

@@ -156,6 +156,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
     if (!menu.hidden && !menu.contains(event.target as Node)) menu.hidden = true;
   });
 
+  const tabBar = h("nav", { class: "m-tabs" }, ...buttons);
   root.replaceChildren(
     h(
       "header",
@@ -178,8 +179,13 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
     ),
     h("main", { class: "m-main" }, ...tabs.map((tab) => tab.element)),
     toast,
-    h("nav", { class: "m-tabs" }, ...buttons),
+    tabBar,
   );
+  // Floating buttons sit right above the tab bar, whose height depends on the phone
+  // (home indicator, text size), so measure it instead of guessing.
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--m-tabbar", `${tabBar.offsetHeight}px`);
+  }).observe(tabBar);
   select("lives");
   render();
 }
