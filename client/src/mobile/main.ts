@@ -117,7 +117,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
   const lives = createLivesTab(login, logOut);
   const tabs: Tab[] = [
     { key: "lives", label: "Lives", title: "Ao vivo", svg: ICON_LIVES, element: lives.element },
-    { key: "lol", label: "Partida", title: "Partida", svg: ICON_MATCH, element: lol.element },
+    { key: "lol", label: "LoL", title: "LoL", svg: ICON_MATCH, element: lol.element },
   ];
   const buttons = tabs.map((tab) =>
     h(

@@ -193,19 +193,13 @@ select {
   place-items: center;
   width: 52px;
   height: 26px;
-  border-radius: 13px;
-  transition: background-color 200ms var(--m-ease);
 }
 .m-tab-icon svg {
   width: 20px;
   height: 20px;
 }
 .m-tab.is-active {
-  color: var(--m-text);
-}
-.m-tab.is-active .m-tab-icon {
-  background: var(--m-blurple-soft);
-  color: #c9cdfb;
+  color: #a5acf8;
 }
 .m-tab-dot {
   position: absolute;
