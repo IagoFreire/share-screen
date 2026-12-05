@@ -37,7 +37,7 @@ a pessoa está em outro canal recusa a entrada.
 | `SESSION_SECRET` | vazio | Assina as sessões do Janja (HMAC-SHA256, 30 dias). Mínimo de 32 caracteres. Sem ele o login do Janja responde 503, mas a Activity continua funcionando. Trocar desloga todo mundo |
 | `DESKTOP_REDIRECT_URI` | `http://127.0.0.1:53134/callback` | Redirect do OAuth do Janja. Precisa bater com a porta em que o app escuta e com o cadastro no Developer Portal |
 
-### App no celular (`/mobile.html`)
+### App no celular (`/mobile`)
 
 | Variável | Padrão | Uso |
 |---|---|---|

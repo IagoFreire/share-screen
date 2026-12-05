@@ -125,7 +125,8 @@ export function createApp(): Express {
   app.use("/api/desktop", createDesktopApi());
   app.use("/api/mobile", createMobileApi());
 
-  app.use(express.static(clientDistPath));
+  // `extensions` lets each page open without ".html" (/mobile for mobile.html).
+  app.use(express.static(clientDistPath, { extensions: ["html"] }));
   app.get("*", (_req, res) => {
     res.sendFile(path.join(clientDistPath, "index.html"));
   });

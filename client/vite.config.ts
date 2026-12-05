@@ -27,6 +27,12 @@ export default defineConfig({
       // headers on this response, it's forced to our values regardless of order.
       name: "screenshare-bot:no-store-dev-assets",
       configureServer(server) {
+        // The relay serves /mobile as mobile.html (express.static `extensions`); do
+        // the same in dev, where Vite would otherwise answer with index.html.
+        server.middlewares.use((req, _res, next) => {
+          if (req.url === "/mobile" || req.url?.startsWith("/mobile?")) req.url = req.url.replace("/mobile", "/mobile.html");
+          next();
+        });
         server.middlewares.use((_req, res, next) => {
           const originalSetHeader = res.setHeader.bind(res);
           res.setHeader = ((name: string, value: unknown) => {

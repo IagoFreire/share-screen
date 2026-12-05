@@ -23,7 +23,7 @@ export interface MobileRouterDeps {
 const STATE_COOKIE = "janja_oauth_state";
 const COOKIE_PATH = "/api/mobile";
 const STATE_TTL_MS = 10 * 60 * 1000;
-const APP_PAGE = "/mobile.html";
+const APP_PAGE = "/mobile";
 
 function readCookie(header: string | undefined, name: string): string | null {
   const entry = (header ?? "").split(";").map((part) => part.trim().split("="));
