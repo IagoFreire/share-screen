@@ -6,6 +6,7 @@ import { playerPlace, transmitPlace, whereabouts, type LivePlace, type PlaceInpu
 import { buildSidebarModel, type SidebarChannel } from "./sidebarModel.js";
 import { createVoicePoller, VOICE_POLL_INTERVAL_MS, type VoiceState } from "./voicePoller.js";
 import { emptyState, renderChannels, renderMainHeader, renderRail, renderUserPanel } from "./views/shell.js";
+import { openPairDialog } from "./views/pairDialog.js";
 import type { VoiceUi } from "./views/voiceUi.js";
 import type { VoiceSession } from "../voice/voiceSession.js";
 
@@ -150,6 +151,7 @@ export function startDesktopApp(root: HTMLElement, api: DesktopApi, login: Store
       isLive: hooks.isLive(),
       audience: hooks.audience(),
       onTransmit: () => hooks.onTransmit?.(),
+      onConnectPhone: () => openPairDialog(login),
       onLogout: () => void logOut(),
     });
 

@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import type { DesktopLoginResponse, DesktopUser, VoiceLocation } from "@screenshare-bot/shared";
+import type { PairCodes } from "../auth/pairCodes.js";
 import { createSessionToken, verifySessionToken } from "../auth/session.js";
 
 /**
@@ -12,6 +13,8 @@ export interface DesktopRouterDeps {
   fetchUser(accessToken: string): Promise<DesktopUser>;
   /** Rejects (VoiceLookupError) when Discord couldn't answer, resolves null when not in voice. */
   locateVoice(userId: string): Promise<VoiceLocation | null>;
+  /** "Conectar celular": a code the phone types in to log into the same account. */
+  pairCodes: Pick<PairCodes, "issue">;
   now(): number;
   secret: string;
 }
@@ -58,6 +61,21 @@ export function createDesktopRouter(deps: DesktopRouterDeps): Router {
   // Lets the app check a stored session at startup without touching Discord at all.
   router.get("/me", sessionGuard, (_req, res) => {
     res.json({ userId: res.locals.userId as string });
+  });
+
+  // The session proves who asks; the rest is only how the phone shows the account. An
+  // avatar must be Discord's own picture, as the login gave it.
+  router.post("/pair-code", sessionGuard, (req, res) => {
+    const { user } = (req.body ?? {}) as { user?: Partial<DesktopUser> };
+    const text = (value: unknown, max: number) => (typeof value === "string" && value.length <= max ? value : null);
+    const avatarUrl = text(user?.avatarUrl, 512);
+    const profile: DesktopUser = {
+      id: res.locals.userId as string,
+      username: text(user?.username, 64) ?? "Você",
+      globalName: text(user?.globalName, 64),
+      avatarUrl: avatarUrl?.startsWith("https://cdn.discordapp.com/") ? avatarUrl : null,
+    };
+    res.json(deps.pairCodes.issue(profile));
   });
 
   // A failed lookup is a 503, never `location: null`: the app keeps showing the last

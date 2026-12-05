@@ -49,8 +49,82 @@ function logOut(): void {
   window.location.reload();
 }
 
+const PAIR_ERRORS: Record<number, string> = {
+  401: "Código errado ou vencido. Gere outro no Janja do PC.",
+  429: "Muitas tentativas. Espere um minuto e tente de novo.",
+};
+
+/** "Entrar com código do PC": the code the logged-in Janja shows in "Conectar celular". */
+async function pairWithCode(code: string): Promise<void> {
+  const response = await fetch("/api/mobile/pair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  if (!response.ok) throw new Error(PAIR_ERRORS[response.status] ?? "Não deu para entrar. Tente de novo.");
+  const json = JSON.stringify(await response.json());
+  if (!parseLogin(json)) throw new Error("Não deu para entrar. Tente de novo.");
+  localStorage.setItem(LOGIN_KEY, json);
+  window.location.reload();
+}
+
+function pairForm(): HTMLElement {
+  const input = h("input", {
+    class: "m-input m-pair-input",
+    type: "text",
+    inputmode: "numeric",
+    autocomplete: "one-time-code",
+    maxlength: "7",
+    placeholder: "000 000",
+    "aria-label": "Código de 6 dígitos do PC",
+  }) as HTMLInputElement;
+  const error = h("p", { class: "m-error", role: "alert" });
+  error.hidden = true;
+  const submit = h("button", { class: "m-button is-primary", type: "submit" }, "Entrar");
+  const form = h(
+    "form",
+    { class: "m-pair" },
+    h("p", {}, "No Janja do PC, clique no ícone de celular ao lado do seu nome e digite o código aqui."),
+    input,
+    error,
+    submit,
+  );
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const code = input.value.replace(/\D/g, "");
+    if (code.length !== 6) {
+      error.textContent = "O código tem 6 dígitos.";
+      error.hidden = false;
+      return;
+    }
+    (submit as HTMLButtonElement).disabled = true;
+    error.hidden = true;
+    pairWithCode(code).catch((reason: unknown) => {
+      error.textContent = reason instanceof Error ? reason.message : String(reason);
+      error.hidden = false;
+      (submit as HTMLButtonElement).disabled = false;
+    });
+  });
+  return form;
+}
+
 function renderLogin(root: HTMLElement): void {
   const failed = window.location.hash === "#error=login";
+  const form = pairForm();
+  form.hidden = true;
+  const showCode = h(
+    "button",
+    {
+      class: "m-button is-ghost",
+      type: "button",
+      onClick: () => {
+        form.hidden = false;
+        showCode.hidden = true;
+        form.querySelector("input")?.focus();
+      },
+    },
+    "Entrar com código do PC",
+  );
   root.replaceChildren(
     h(
       "main",
@@ -60,6 +134,8 @@ function renderLogin(root: HTMLElement): void {
       h("p", {}, "Lives dos seus servidores e o LoL do seu PC, no celular."),
       failed ? h("p", { class: "m-error" }, "O login não funcionou. Tente de novo.") : null,
       h("a", { class: "m-button is-primary", href: "/api/mobile/login" }, "Entrar com Discord"),
+      showCode,
+      form,
     ),
   );
 }

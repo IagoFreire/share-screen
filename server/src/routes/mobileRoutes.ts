@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import type { ActiveBroadcast, DesktopUser } from "@screenshare-bot/shared";
 import { createSessionToken } from "../auth/session.js";
+import type { PairCodes } from "../auth/pairCodes.js";
 import type { ChampionRoles } from "../lol/championRoles.js";
 import type { MatchPush } from "../push/matchPush.js";
 import { requireSession } from "./desktopRoutes.js";
@@ -22,6 +23,8 @@ export interface MobileRouterDeps {
   championRoles(): Promise<ChampionRoles | null>;
   /** "Partida encontrada" notifications for phones whose app is closed. */
   push: Pick<MatchPush, "publicKey" | "subscribe" | "unsubscribe">;
+  /** "Entrar com código do PC": codes the logged-in desktop app hands out. */
+  pairCodes: Pick<PairCodes, "redeem">;
   now(): number;
   secret: string;
 }
@@ -78,6 +81,20 @@ export function createMobileRouter(deps: MobileRouterDeps): Router {
       console.error("Mobile login failed:", error);
       res.redirect(`${APP_PAGE}#error=login`);
     }
+  });
+
+  router.post("/pair", (req, res) => {
+    const { code } = (req.body ?? {}) as { code?: unknown };
+    if (typeof code !== "string" || code.length > 20) {
+      res.status(400).json({ error: "bad-code" });
+      return;
+    }
+    const result = deps.pairCodes.redeem(code);
+    if (!result.ok) {
+      res.status(result.reason === "too-many" ? 429 : 401).json({ error: result.reason });
+      return;
+    }
+    res.json({ session: createSessionToken(result.user.id, deps.now(), deps.secret), user: result.user });
   });
 
   router.get("/lives", requireSession(deps), async (_req, res) => {

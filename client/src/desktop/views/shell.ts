@@ -20,6 +20,7 @@ export const ICONS = {
   speaker: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11.4 3.2a1 1 0 0 1 1.6.8v16a1 1 0 0 1-1.6.8L6.7 17H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h2.7l4.7-3.8zM15.5 8.5a1 1 0 0 1 1.4 0 5 5 0 0 1 0 7 1 1 0 0 1-1.4-1.4 3 3 0 0 0 0-4.2 1 1 0 0 1 0-1.4zm2.8-2.8a1 1 0 0 1 1.4 0 9 9 0 0 1 0 12.6 1 1 0 0 1-1.4-1.4 7 7 0 0 0 0-9.8 1 1 0 0 1 0-1.4z"/></svg>`,
   screen: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h3v2H7v-2h3v-2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v10h16V6H4z"/></svg>`,
   logout: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 3h9a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-9v-2h9V5h-9V3zm1.6 4.4L13 6l6 6-6 6-1.4-1.4 3.6-3.6H3v-2h12.2l-3.6-3.6z" transform="matrix(-1 0 0 1 24 0)"/></svg>`,
+  phone: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 1h8a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2zm0 3v14h8V4H8zm4 15.2a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z"/></svg>`,
   leave: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14zM9.41 15.95 12 13.36l2.59 2.59L16 14.54l-2.59-2.59L16 9.36l-1.41-1.41L12 10.54 9.41 7.95 8 9.36l2.59 2.59L8 14.54z"/></svg>`,
   minimize: `<svg viewBox="0 0 12 12"><rect x="1" y="5.5" width="10" height="1" fill="currentColor"/></svg>`,
   maximize: `<svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor"/></svg>`,
@@ -137,6 +138,8 @@ export interface UserPanelOptions {
   /** Who receives your live; null until the relay says. */
   audience: LiveAudience | null;
   onTransmit(): void;
+  /** "Conectar celular": a code that logs the phone app into this account. */
+  onConnectPhone(): void;
   onLogout(): void;
 }
 
@@ -181,6 +184,11 @@ export function renderUserPanel(container: HTMLElement, options: UserPanelOption
           },
           audience !== null ? liveLabel(audience) : options.place ? `Em 🔊 ${options.place.name}` : voiceLabel(options.voice),
         ),
+      ),
+      h(
+        "button",
+        { class: "desk-icon-btn", type: "button", title: "Conectar celular", "aria-label": "Conectar celular", onClick: options.onConnectPhone },
+        icon(ICONS.phone),
       ),
       h(
         "button",

@@ -3,7 +3,8 @@ import type { Server } from "node:http";
 import express from "express";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DesktopUser, VoiceLocation } from "@screenshare-bot/shared";
-import { verifySessionToken } from "../auth/session.js";
+import { createPairCodes } from "../auth/pairCodes.js";
+import { createSessionToken, verifySessionToken } from "../auth/session.js";
 import { VoiceLookupError } from "../auth/voiceLocator.js";
 import { createDesktopRouter, type DesktopRouterDeps } from "./desktopRoutes.js";
 
@@ -18,6 +19,7 @@ async function start(overrides: Partial<DesktopRouterDeps> = {}): Promise<string
     exchangeCode: async () => ({ access_token: "discord-token" }),
     fetchUser: async () => USER,
     locateVoice: async () => null,
+    pairCodes: createPairCodes({ now: () => NOW }),
     now: () => NOW,
     secret: SECRET,
     ...overrides,
@@ -132,5 +134,27 @@ describe("requireSession", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ userId: "42" });
+  });
+});
+
+describe("POST /pair-code", () => {
+  it("gives a code for the session's account, keeping only a Discord avatar", async () => {
+    const pairCodes = createPairCodes({ now: () => NOW, randomCode: () => "123456" });
+    const base = await start({ pairCodes });
+    const response = await fetch(`${base}/pair-code`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${createSessionToken("42", NOW, SECRET)}` },
+      body: JSON.stringify({ user: { id: "999", username: "iago", globalName: "Iago", avatarUrl: "https://evil.example/x.png" } }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { code: string }).code).toBe("123456");
+    expect(pairCodes.redeem("123456")).toEqual({ ok: true, user: { id: "42", username: "iago", globalName: "Iago", avatarUrl: null } });
+  });
+
+  it("refuses without a session", async () => {
+    const base = await start();
+    const response = await fetch(`${base}/pair-code`, { method: "POST" });
+    expect(response.status).toBe(401);
   });
 });

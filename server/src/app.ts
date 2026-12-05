@@ -10,12 +10,15 @@ import { createMobileRouter } from "./routes/mobileRoutes.js";
 import { listLivesForMember } from "./ws/relay.js";
 import { championRoles } from "./lol/championRoles.js";
 import { matchPush } from "./push/matchPush.js";
+import { createPairCodes } from "./auth/pairCodes.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Built client bundle (client/dist), served as static files so the relay is a single process/port.
 const clientDistPath = path.resolve(__dirname, "../../client/dist");
+/** Shared by both APIs: the desktop hands codes out, the phone redeems them. */
+const pairCodes = createPairCodes({ now: Date.now });
 const NO_STORE = { "Cache-Control": "no-store, max-age=0", "CDN-Cache-Control": "no-store" };
 
 /**
@@ -43,6 +46,7 @@ function createDesktopApi(): express.RequestHandler {
     exchangeCode: (code) => exchangeCodeForToken(code, config.desktopRedirectUri),
     fetchUser: fetchDiscordUser,
     locateVoice: (userId) => voiceLocator.locate(userId),
+    pairCodes,
     now: Date.now,
     secret: config.sessionSecret,
   });
@@ -68,6 +72,7 @@ function createMobileApi(): express.RequestHandler {
     listLives: listLivesForMember,
     championRoles,
     push: matchPush,
+    pairCodes,
     now: Date.now,
     secret: config.sessionSecret,
   });

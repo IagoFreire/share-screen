@@ -1302,3 +1302,33 @@ body.desktop :focus-visible {
     animation: none;
   }
 }
+
+/* --- "Conectar celular": the code the phone types in (views/pairDialog.ts) --- */
+.desk-pair-body {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 8px 20px 22px;
+}
+
+.desk-pair-code {
+  padding: 12px 22px;
+  border-radius: 8px;
+  background: var(--desk-bg-sidebar);
+  font-size: 40px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+.desk-pair-code.is-expired {
+  color: var(--desk-text-muted);
+  text-decoration: line-through;
+}
+
+.desk-pair-status {
+  margin: 0;
+  color: var(--desk-text-muted);
+  font-size: 13px;
+}
