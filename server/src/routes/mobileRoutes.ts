@@ -3,6 +3,7 @@ import { Router } from "express";
 import type { ActiveBroadcast, DesktopUser } from "@screenshare-bot/shared";
 import { createSessionToken } from "../auth/session.js";
 import type { ChampionRoles } from "../lol/championRoles.js";
+import type { MatchPush } from "../push/matchPush.js";
 import { requireSession } from "./desktopRoutes.js";
 
 /**
@@ -19,6 +20,8 @@ export interface MobileRouterDeps {
   listLives(userId: string): Promise<ActiveBroadcast[]>;
   /** Null when the source can't be reached: the phone then shows no lane filter. */
   championRoles(): Promise<ChampionRoles | null>;
+  /** "Partida encontrada" notifications for phones whose app is closed. */
+  push: Pick<MatchPush, "publicKey" | "subscribe" | "unsubscribe">;
   now(): number;
   secret: string;
 }
@@ -84,6 +87,31 @@ export function createMobileRouter(deps: MobileRouterDeps): Router {
       console.warn("Mobile live list failed:", error);
       res.status(503).json({ error: "lives-unavailable" });
     }
+  });
+
+  router.get("/push/key", async (_req, res) => {
+    try {
+      res.json({ publicKey: await deps.push.publicKey() });
+    } catch (error) {
+      console.error("Push key unavailable:", error);
+      res.status(503).json({ error: "push-unavailable" });
+    }
+  });
+
+  router.post("/push/subscribe", requireSession(deps), async (req, res) => {
+    const ok = await deps.push.subscribe(res.locals.userId as string, (req.body as { subscription?: unknown })?.subscription);
+    if (ok) res.status(204).end();
+    else res.status(400).json({ error: "invalid-subscription" });
+  });
+
+  router.post("/push/unsubscribe", requireSession(deps), async (req, res) => {
+    const endpoint = (req.body as { endpoint?: unknown })?.endpoint;
+    if (typeof endpoint !== "string") {
+      res.status(400).json({ error: "invalid-endpoint" });
+      return;
+    }
+    await deps.push.unsubscribe(res.locals.userId as string, endpoint);
+    res.status(204).end();
   });
 
   // Public game data, the same for everyone, so no session needed.

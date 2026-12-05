@@ -3,6 +3,7 @@ import { WebSocketServer, type WebSocket, type RawData } from "ws";
 import { handleMessage, handleClose } from "./relay.js";
 import { handleVoiceClose, handleVoiceMessage } from "../voice/voiceServer.js";
 import { createLolHub } from "../lol/lolHub.js";
+import { matchFoundNotice, matchPush } from "../push/matchPush.js";
 import { verifySessionToken } from "../auth/session.js";
 import { config } from "../config.js";
 
@@ -87,8 +88,12 @@ export function attachWebSocketServer(httpServer: Server): WebSocketServer {
   const relay = createEndpoint(handleMessage, handleClose);
   const voice = createEndpoint(handleVoiceMessage, handleVoiceClose);
 
-  const lolHub = createLolHub((session) =>
-    config.sessionSecret ? verifySessionToken(session, Date.now(), config.sessionSecret) : null,
+  const lolHub = createLolHub(
+    (session) => (config.sessionSecret ? verifySessionToken(session, Date.now(), config.sessionSecret) : null),
+    (userId, state) =>
+      void matchPush
+        .notify(userId, matchFoundNotice(state.autoAccept))
+        .catch((error: unknown) => console.warn("Match found push failed:", error)),
   );
   const lol = createEndpoint(lolHub.handleMessage, lolHub.handleClose);
 

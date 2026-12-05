@@ -9,6 +9,7 @@ import { resolveChannelName } from "./auth/discordNames.js";
 import { createMobileRouter } from "./routes/mobileRoutes.js";
 import { listLivesForMember } from "./ws/relay.js";
 import { championRoles } from "./lol/championRoles.js";
+import { matchPush } from "./push/matchPush.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
@@ -66,6 +67,7 @@ function createMobileApi(): express.RequestHandler {
     fetchUser: fetchDiscordUser,
     listLives: listLivesForMember,
     championRoles,
+    push: matchPush,
     now: Date.now,
     secret: config.sessionSecret,
   });

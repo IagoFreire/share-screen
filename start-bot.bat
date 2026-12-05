@@ -63,6 +63,16 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem A git pull may bring new packages (web-push came with the match notifications);
+rem with nothing new this takes a few seconds.
+echo Instalando pacotes...
+call npm install --no-audit --no-fund
+if errorlevel 1 (
+  echo npm install falhou. Veja o erro acima.
+  pause
+  exit /b 1
+)
+
 echo Compilando a versao de producao...
 call npm run build
 if errorlevel 1 (

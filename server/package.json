@@ -11,13 +11,15 @@
   },
   "dependencies": {
     "@screenshare-bot/shared": "*",
+    "dotenv": "^16.4.5",
     "express": "^4.21.0",
-    "ws": "^8.18.0",
-    "dotenv": "^16.4.5"
+    "web-push": "^4.0.0",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
     "@types/node": "^22.10.0",
+    "@types/web-push": "^3.6.4",
     "@types/ws": "^8.5.13",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"

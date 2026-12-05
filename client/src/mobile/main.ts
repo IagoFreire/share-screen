@@ -5,6 +5,13 @@ import { avatar, h, icon } from "../desktop/dom.js";
 import { APP_VERSION, clearCacheAndReload, watchForUpdates } from "./appVersion.js";
 import { loadGameData } from "./ddragon.js";
 import { createMatchHaptics } from "./haptics.js";
+import {
+  disableMatchAlerts,
+  enableMatchAlerts,
+  readMatchAlerts,
+  resyncMatchAlerts,
+  type MatchAlertsState,
+} from "./matchAlerts.js";
 import { ICON_LIVES, ICON_MATCH, ICON_PROFILE } from "./icons.js";
 import { createLivesTab } from "./livesTab.js";
 import { connectLol } from "./lolSocket.js";
@@ -148,10 +155,53 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
     window.scrollTo(0, 0);
   }
 
+  let alerts: MatchAlertsState = "unsupported";
+  const ALERT_LABELS: Record<MatchAlertsState, string> = {
+    on: "Avisar partida encontrada: ligado",
+    off: "Avisar partida encontrada: desligado",
+    denied: "Avisos bloqueados nos Ajustes",
+    "needs-install": "Avisos: adicione à Tela de Início",
+    unsupported: "Avisos indisponíveis aqui",
+  };
+  const ALERT_HELP: Partial<Record<MatchAlertsState, string>> = {
+    denied: "As notificações do Janja estão bloqueadas. Libere em Ajustes > Notificações > Janja.",
+    "needs-install": "No iPhone, os avisos só funcionam com o Janja na Tela de Início: Compartilhar > Adicionar à Tela de Início.",
+    unsupported: "Este navegador não recebe notificações de sites.",
+  };
+  const alertsButton = h("button", {
+    class: "is-neutral",
+    type: "button",
+    // Straight from the tap: iOS asks for the permission only inside a user gesture.
+    onClick: () => void toggleAlerts(),
+  });
+  function renderAlerts(): void {
+    alertsButton.textContent = ALERT_LABELS[alerts];
+  }
+  async function toggleAlerts(): Promise<void> {
+    const help = ALERT_HELP[alerts];
+    if (help) {
+      showError(help);
+      return;
+    }
+    try {
+      alerts = alerts === "on" ? await disableMatchAlerts(login.session) : await enableMatchAlerts(login.session);
+    } catch (error) {
+      showError(`Não deu para ligar os avisos: ${(error as Error).message}`);
+    }
+    renderAlerts();
+  }
+  renderAlerts();
+  void readMatchAlerts().then((state) => {
+    alerts = state;
+    renderAlerts();
+  });
+  void resyncMatchAlerts(login.session).catch(() => undefined);
+
   const menu = h(
     "div",
     { class: "m-menu" },
     h("p", {}, `Conectado como ${name}`),
+    alertsButton,
     h("button", { class: "is-neutral", type: "button", onClick: () => void clearCacheAndReload() }, "Limpar cache e recarregar"),
     h("button", { type: "button", onClick: () => logOut() }, "Sair da conta"),
     h("p", { class: "m-menu-version" }, `Versão ${APP_VERSION}`),
