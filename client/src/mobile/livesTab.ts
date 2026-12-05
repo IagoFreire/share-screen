@@ -9,6 +9,9 @@ const REFRESH_INTERVAL_MS = 5000;
 /** The top bar (back button, who is live) fades after this long without a touch. */
 const BAR_IDLE_MS = 3000;
 
+/** iPhone and iPad (iPadOS reports itself as a Mac with a touch screen). */
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
 type LockableOrientation = ScreenOrientation & { lock?(orientation: string): Promise<void>; unlock?(): void };
 
 /**
@@ -52,7 +55,15 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
   const stageHead = h("div", { class: "m-theater-bar" });
   const playerHost = h("div", { class: "m-player" });
   const playerStatus = h("p", { class: "m-theater-status" });
-  const stage = h("div", { class: "m-theater" }, playerHost, stageHead, playerStatus);
+  // iOS always shows its status bar (the clock) while the page is upright, and the page
+  // stays upright when the phone's rotation lock is on: only turning that off hides it.
+  const rotationHint = h(
+    "p",
+    { class: "m-theater-hint" },
+    "Para esconder a barra do iPhone, desative o Bloqueio de Rotação na Central de Controle.",
+  );
+  rotationHint.hidden = !IS_IOS;
+  const stage = h("div", { class: "m-theater" }, playerHost, stageHead, rotationHint, playerStatus);
   stage.hidden = true;
   const portrait = window.matchMedia("(orientation: portrait)");
   let idleTimer: ReturnType<typeof setTimeout> | undefined;

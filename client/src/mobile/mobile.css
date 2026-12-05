@@ -898,6 +898,27 @@ button.m-card:active {
 .m-theater.is-rotated .m-theater-bar {
   padding: 10px 14px 28px max(14px, env(safe-area-inset-top));
 }
+.m-theater-hint {
+  display: none;
+  position: absolute;
+  inset: auto 0 14px 0;
+  z-index: 2;
+  width: fit-content;
+  max-width: calc(100% - 28px);
+  margin: 0 auto;
+  padding: 8px 14px;
+  border-radius: 16px;
+  background: rgba(30, 31, 34, 0.85);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 12px;
+  text-align: center;
+  transition: opacity 250ms var(--m-ease);
+}
+.m-theater.is-rotated .m-theater-hint:not([hidden]) {
+  display: block;
+}
+.m-theater.is-idle .m-theater-hint,
 .m-theater.is-idle .m-theater-bar {
   opacity: 0;
   pointer-events: none;
