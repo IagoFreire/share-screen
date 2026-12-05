@@ -884,6 +884,18 @@ button.m-card:active {
   opacity: 0;
   pointer-events: none;
 }
+/* On a phone there's no hover: the controls follow the tap, together with the top bar. */
+.m-theater .controls-zone .overlay-bar {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.m-theater.is-idle .controls-zone .overlay-bar {
+  opacity: 0;
+  transform: translateY(0.6rem);
+  pointer-events: none;
+}
 .m-theater-bar .m-card-text span {
   color: rgba(255, 255, 255, 0.7);
 }

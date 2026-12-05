@@ -6,8 +6,10 @@ import { ICON_BACK, ICON_EYE, ICON_LIVES } from "./icons.js";
 /** The lives from every server the user belongs to, and the player for one of them. */
 
 const REFRESH_INTERVAL_MS = 5000;
-/** The top bar (back button, who is live) fades after this long without a touch. */
-const BAR_IDLE_MS = 3000;
+/** Both bars (back on top, controls below) fade after this long without a touch. */
+const BAR_IDLE_MS = 4000;
+/** A tap on one of these uses the control; anywhere else on the video shows or hides the bars. */
+const CONTROL_SELECTOR = "button, input, a, select, .broadcasts-panel, [class*='-pop']";
 
 type LockableOrientation = ScreenOrientation & { lock?(orientation: string): Promise<void>; unlock?(): void };
 
@@ -62,7 +64,18 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
     idleTimer = setTimeout(() => stage.classList.add("is-idle"), BAR_IDLE_MS);
   }
 
-  stage.addEventListener("pointerdown", wake);
+  function hideBars(): void {
+    clearTimeout(idleTimer);
+    stage.classList.add("is-idle");
+  }
+
+  // A tap on the video shows both bars, or hides them if they are up; using a control
+  // keeps them up a little longer.
+  stage.addEventListener("click", (event) => {
+    const onControl = event.target instanceof Element && event.target.closest(CONTROL_SELECTOR) !== null;
+    if (onControl || stage.classList.contains("is-idle")) wake();
+    else hideBars();
+  });
   // Android's back gesture leaves fullscreen first: treat it as "Voltar".
   document.addEventListener("fullscreenchange", () => {
     if (!document.fullscreenElement && !stage.hidden) closePlayer();
