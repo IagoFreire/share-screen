@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { createMembership } from "../auth/membership.js";
+import { createChampionRoles, parseChampionRates } from "./championRoles.js";
 import { createLolHub, type LolPeer } from "./lolHub.js";
 
 const encode = (message: unknown) => new TextEncoder().encode(JSON.stringify(message));
@@ -83,5 +84,42 @@ describe("membership", () => {
     expect(await membership.channelGuild("1/../../guilds/2")).toBeNull();
     expect(await membership.isMember(GUILD, "../x")).toBe(false);
     expect(calls).toBe(0);
+  });
+});
+
+describe("champion lanes", () => {
+  test("keeps the lanes a champion is played in and drops malformed entries", () => {
+    const roles = parseChampionRates({
+      data: {
+        "103": { TOP: { playRate: 0 }, MIDDLE: { playRate: 3.6 }, UTILITY: { playRate: 0.2 } },
+        "../x": { TOP: { playRate: 1 } },
+        "1": { TOP: { playRate: "lots" } },
+      },
+    });
+
+    expect(roles).toEqual({ "103": ["MIDDLE", "UTILITY"] });
+  });
+
+  test("fetches once a day and keeps the last good copy when the source fails", async () => {
+    let time = 0;
+    const answers: unknown[] = [{ data: { "1": { MIDDLE: { playRate: 1 } } } }, new Error("down")];
+    let calls = 0;
+    const get = createChampionRoles({
+      now: () => time,
+      fetchJson: async () => {
+        calls++;
+        const answer = answers.shift();
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    });
+
+    expect(await get()).toEqual({ "1": ["MIDDLE"] });
+    await get();
+    expect(calls).toBe(1);
+
+    time += 25 * 60 * 60 * 1000;
+    expect(await get()).toEqual({ "1": ["MIDDLE"] });
+    expect(calls).toBe(2);
   });
 });

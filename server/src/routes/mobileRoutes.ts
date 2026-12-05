@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import type { ActiveBroadcast, DesktopUser } from "@screenshare-bot/shared";
 import { createSessionToken } from "../auth/session.js";
+import type { ChampionRoles } from "../lol/championRoles.js";
 import { requireSession } from "./desktopRoutes.js";
 
 /**
@@ -16,6 +17,8 @@ export interface MobileRouterDeps {
   exchangeCode(code: string): Promise<{ access_token: string }>;
   fetchUser(accessToken: string): Promise<DesktopUser>;
   listLives(userId: string): Promise<ActiveBroadcast[]>;
+  /** Null when the source can't be reached: the phone then shows no lane filter. */
+  championRoles(): Promise<ChampionRoles | null>;
   now(): number;
   secret: string;
 }
@@ -81,6 +84,16 @@ export function createMobileRouter(deps: MobileRouterDeps): Router {
       console.warn("Mobile live list failed:", error);
       res.status(503).json({ error: "lives-unavailable" });
     }
+  });
+
+  // Public game data, the same for everyone, so no session needed.
+  router.get("/champion-roles", async (_req, res) => {
+    const roles = await deps.championRoles();
+    if (!roles) {
+      res.status(503).json({ error: "roles-unavailable" });
+      return;
+    }
+    res.set("Cache-Control", "public, max-age=3600").json({ roles });
   });
 
   return router;

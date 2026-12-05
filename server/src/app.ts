@@ -8,6 +8,7 @@ import { createVoiceLocator, VoiceLookupError } from "./auth/voiceLocator.js";
 import { resolveChannelName } from "./auth/discordNames.js";
 import { createMobileRouter } from "./routes/mobileRoutes.js";
 import { listLivesForMember } from "./ws/relay.js";
+import { championRoles } from "./lol/championRoles.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
@@ -63,6 +64,7 @@ function createMobileApi(): express.RequestHandler {
     exchangeCode: (code) => exchangeCodeForToken(code, config.mobileRedirectUri),
     fetchUser: fetchDiscordUser,
     listLives: listLivesForMember,
+    championRoles,
     now: Date.now,
     secret: config.sessionSecret,
   });

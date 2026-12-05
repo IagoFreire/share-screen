@@ -466,22 +466,6 @@ button.m-card:active {
   margin: 0 0 18px;
   color: var(--m-muted);
 }
-.m-ready-ring {
-  justify-self: center;
-  width: 96px;
-  height: 96px;
-  margin-bottom: 8px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--m-blurple);
-  color: #fff;
-  animation: m-pulse 1s ease-in-out infinite;
-}
-.m-ready-ring svg {
-  width: 48px;
-  height: 48px;
-}
 .m-ready .m-button {
   min-height: 56px;
   font-size: 18px;
@@ -942,4 +926,35 @@ button.m-card:active {
 }
 .m-theater-status:empty {
   display: none;
+}
+
+/* --- Lane filter over the champion grid --- */
+/* Six equal columns: every lane fits on a narrow phone, no sideways scrolling. */
+.m-lanes {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+.m-lane {
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 16px;
+  background: var(--m-surface);
+  color: var(--m-muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 120ms linear, color 120ms linear;
+}
+.m-lane.is-active {
+  background: var(--m-blurple);
+  color: #fff;
+}
+.m-lane:active {
+  transform: scale(0.96);
 }

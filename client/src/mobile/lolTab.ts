@@ -1,7 +1,7 @@
 import type { LolChampSelect, LolCommand, LolState } from "@screenshare-bot/shared";
 import { h, icon } from "../desktop/dom.js";
 import type { GameData } from "./ddragon.js";
-import { ICON_CHECK, ICON_MATCH, ICON_PC, ICON_SEARCHING } from "./icons.js";
+import { ICON_MATCH, ICON_PC, ICON_SEARCHING } from "./icons.js";
 
 /** Match found, bans and picks. */
 
@@ -31,10 +31,35 @@ const POSITIONS: Record<string, string> = {
 
 const LOW_TIME_SECONDS = 10;
 
+/** The lane filter over the champion grid, in the League client's order. */
+const LANE_FILTERS: { key: string; label: string }[] = [
+  { key: "all", label: "Todos" },
+  { key: "TOP", label: "Topo" },
+  { key: "JUNGLE", label: "Selva" },
+  { key: "MIDDLE", label: "Meio" },
+  { key: "BOTTOM", label: "Atirador" },
+  { key: "UTILITY", label: "Suporte" },
+];
+
+/** Champion id to lanes, from the relay; null leaves the filter out. */
+async function loadChampionRoles(): Promise<Record<string, string[]> | null> {
+  try {
+    const response = await fetch("/api/mobile/champion-roles");
+    if (!response.ok) return null;
+    const body = (await response.json()) as { roles?: Record<string, string[]> };
+    return body.roles ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function createLolTab(data: GameData, send: (command: LolCommand) => void): LolTab {
   let champSelect: LolChampSelect | null = null;
   let query = "";
   let gridKey = "";
+  let lane = "all";
+  let laneForAction: number | null = null;
+  let roles: Record<string, string[]> | null = null;
 
   const autoAccept = h("input", {
     class: "m-toggle",
@@ -57,7 +82,14 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
       renderGrid();
     },
   });
-  const searchBar = h("div", { class: "m-search" }, search);
+  const laneBar = h("div", { class: "m-lanes", role: "tablist", "aria-label": "Filtrar por rota" });
+  laneBar.hidden = true;
+  const searchBar = h("div", { class: "m-search" }, search, laneBar);
+  void loadChampionRoles().then((loaded) => {
+    roles = loaded;
+    gridKey = "";
+    renderDraft();
+  });
   const grid = h("div", { class: "m-grid" });
   const confirm = h("button", { class: "m-button is-block", type: "button", onClick: () => lockIn() });
   const dock = h("div", { class: "m-dock" }, confirm);
@@ -101,12 +133,48 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
     return [...data.champions.keys()].filter((id) => !banned.has(id));
   }
 
+  /** A champion the lane data doesn't know yet (a new release) shows in every lane. */
+  function playsIn(championId: number): boolean {
+    if (lane === "all" || !roles) return true;
+    const lanes = roles[String(championId)];
+    return !lanes || lanes.includes(lane);
+  }
+
+  /** Picks start on your own lane, as in the client; bans on every champion. */
+  function renderLanes(action: LolChampSelect["myAction"]): void {
+    laneBar.hidden = !roles || !action;
+    if (!action) return;
+    if (laneForAction !== action.id) {
+      laneForAction = action.id;
+      const mine = champSelect?.myTeam.find((member) => member.isMe)?.position.toUpperCase() ?? "";
+      lane = action.type === "pick" && LANE_FILTERS.some((filter) => filter.key === mine) ? mine : "all";
+    }
+    laneBar.replaceChildren(
+      ...LANE_FILTERS.map((filter) =>
+        h(
+          "button",
+          {
+            class: filter.key === lane ? "m-lane is-active" : "m-lane",
+            type: "button",
+            role: "tab",
+            "aria-selected": String(filter.key === lane),
+            onClick: () => {
+              lane = filter.key;
+              renderDraft();
+            },
+          },
+          filter.label,
+        ),
+      ),
+    );
+  }
+
   function renderGrid(): void {
     const action = champSelect?.myAction;
     const ids = action ? allowedIds(action.type) : [];
     // The state arrives every second (the timer); rebuilding the grid then would lose
     // the scroll position and flicker the icons.
-    const key = `${action?.id}:${action?.type}:${action?.championId}:${query}:${ids.join(",")}`;
+    const key = `${action?.id}:${action?.type}:${action?.championId}:${query}:${lane}:${roles !== null}:${ids.join(",")}`;
     if (key === gridKey) return;
     gridKey = key;
 
@@ -114,6 +182,7 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
     const champions = ids
       .flatMap((id) => data.champions.get(id) ?? [])
       .filter((champion) => champion.name.toLowerCase().includes(query))
+      .filter((champion) => playsIn(champion.id))
       .sort((a, b) => a.name.localeCompare(b.name));
     grid.replaceChildren(
       ...champions.map((champion) =>
@@ -182,6 +251,7 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
     bans.hidden = champSelect.bans.length === 0;
 
     searchBar.hidden = !action;
+    renderLanes(action);
     dock.hidden = !action;
     confirm.className = `m-button is-block ${isBan ? "is-danger" : "is-primary"}`;
     const chosen = action?.championId ? data.champions.get(action.championId)?.name : null;
@@ -216,7 +286,6 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
           h("button", { class: "m-button is-danger", type: "button", onClick: () => send({ kind: "decline" }) }, "Recusar"),
         ];
     readyCheck.replaceChildren(
-      h("div", { class: "m-ready-ring" }, icon(answered ? ICON_CHECK : ICON_MATCH, "m-tab-glyph")),
       h("h2", {}, check.response === "Declined" ? "Partida recusada" : answered ? "Partida aceita" : "Partida encontrada!"),
       h("p", {}, answered ? "Esperando os outros jogadores…" : "Responda antes que o tempo acabe."),
       ...choices,
