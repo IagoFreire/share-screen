@@ -33,7 +33,11 @@ const lolState = (readyCheck: { response: string } | null) => ({
   champSelect: null,
   runePages: [],
 });
-const riotAccount = { gameName: "Exemplo", tagLine: "BR1", region: "br" };
+const history = {
+  account: { gameName: "Exemplo", tagLine: "BR1", region: "br", profileIconId: 1, level: 30 },
+  matches: [],
+  updatedAt: 1,
+};
 
 describe("lol hub", () => {
   test("delivers a command only to the same account's PC", () => {
@@ -69,17 +73,17 @@ describe("lol hub", () => {
     expect(phone.received.at(-1)).toEqual({ kind: "host", online: false });
   });
 
-  test("keeps the Riot account for a phone that opens after the PC left", () => {
+  test("keeps the match history for a phone that opens after the PC left", () => {
     const { hub, join } = setup();
     const host = join("host", "ok-alice");
-    hub.handleMessage(host.connection, encode({ kind: "account", account: riotAccount }));
+    hub.handleMessage(host.connection, encode({ kind: "history", history }));
     hub.handleClose(host.connection);
 
     const phone = join("remote", "ok-alice");
     const stranger = join("remote", "ok-bob");
 
-    expect(phone.received).toContainEqual({ kind: "account", account: riotAccount });
-    expect(stranger.received).not.toContainEqual(expect.objectContaining({ kind: "account" }));
+    expect(phone.received).toContainEqual({ kind: "history", history });
+    expect(stranger.received).not.toContainEqual(expect.objectContaining({ kind: "history" }));
   });
 
   test("reports a match found once, until it is answered", () => {

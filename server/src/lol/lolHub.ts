@@ -1,4 +1,4 @@
-import type { LolAccount, LolClientMessage, LolServerMessage, LolState } from "@screenshare-bot/shared";
+import type { LolClientMessage, LolMatchHistory, LolServerMessage, LolState } from "@screenshare-bot/shared";
 
 /**
  * The /lol socket: pairs a Discord account's Janja app ("host") with its phones
@@ -36,10 +36,10 @@ export function createLolHub(
   const accounts = new Map<string, Account>();
   const peers = new Map<LolPeer, { userId: string; isHost: boolean }>();
   /**
-   * The Riot account last logged in on each user's PC, kept after the PC goes offline so
-   * the phone still shows its profile. Memory only: the PC sends it whenever it connects.
+   * The match history of the Riot account last logged in on each user's PC, kept after the
+   * PC goes offline so the phone still shows it. Memory only: the PC sends it when it connects.
    */
-  const riotAccounts = new Map<string, LolAccount>();
+  const histories = new Map<string, LolMatchHistory>();
 
   function send(peer: LolPeer, message: LolServerMessage): void {
     peer.send(new TextEncoder().encode(JSON.stringify(message)));
@@ -54,8 +54,8 @@ export function createLolHub(
     const host = activeHost(account);
     send(remote, { kind: "host", online: host !== null });
     if (host?.[1]) send(remote, { kind: "state", state: host[1] });
-    const riotAccount = riotAccounts.get(userId);
-    if (riotAccount) send(remote, { kind: "account", account: riotAccount });
+    const history = histories.get(userId);
+    if (history) send(remote, { kind: "history", history });
   }
 
   function join(peer: LolPeer, message: Extract<LolClientMessage, { kind: "hello" }>): void {
@@ -102,9 +102,9 @@ export function createLolHub(
         account.hosts.set(peer, message.state);
         if (isActiveHost && awaitsAnswer(message.state) && !awaitsAnswer(before)) onMatchFound(who.userId, message.state);
         if (isActiveHost) account.remotes.forEach((remote) => send(remote, { kind: "state", state: message.state }));
-      } else if (message.kind === "account" && who.isHost) {
-        riotAccounts.set(who.userId, message.account);
-        account.remotes.forEach((remote) => send(remote, { kind: "account", account: message.account }));
+      } else if (message.kind === "history" && who.isHost) {
+        histories.set(who.userId, message.history);
+        account.remotes.forEach((remote) => send(remote, { kind: "history", history: message.history }));
       } else if (message.kind === "error" && isActiveHost) {
         account.remotes.forEach((remote) => send(remote, { kind: "error", message: String(message.message) }));
       }

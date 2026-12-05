@@ -64,12 +64,52 @@ export interface LolState {
   runePages: LolRunePage[];
 }
 
-/** The Riot account logged in on the PC's League client, for its profile on stats sites. */
+/** The Riot account logged in on the PC's League client. */
 export interface LolAccount {
   gameName: string;
   tagLine: string;
   /** The client's region, lowercase, as stats sites write it in URLs: "br", "na", "euw"... */
   region: string;
+  profileIconId: number;
+  level: number;
+}
+
+/** One finished game, from this player's side, as the match history list draws it. */
+export interface LolMatch {
+  gameId: number;
+  queueId: number;
+  /** The game mode, e.g. "CLASSIC" or "ARAM", for queues the phone has no name for. */
+  gameMode: string;
+  /** When the game started, in ms since the epoch. */
+  startedAt: number;
+  durationSeconds: number;
+  win: boolean;
+  /** Ended by an early surrender ("remake"): neither a win nor a loss. */
+  remake: boolean;
+  championId: number;
+  champLevel: number;
+  spellIds: number[];
+  keystoneId: number;
+  subStyleId: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  /** Kills of this player's whole team, for the kill participation. */
+  teamKills: number;
+  /** Minions and monsters. */
+  cs: number;
+  /** The six item slots and the trinket; 0 for an empty slot. */
+  items: number[];
+  /** Champions of this player's team and of the other one. */
+  allies: number[];
+  enemies: number[];
+}
+
+export interface LolMatchHistory {
+  account: LolAccount;
+  matches: LolMatch[];
+  /** When the PC last read it from the League client, in ms since the epoch. */
+  updatedAt: number;
 }
 
 export interface LolRunePageDraft {
@@ -98,14 +138,14 @@ export type LolClientMessage =
   | { kind: "hello"; role: LolRole; session: string }
   | { kind: "command"; command: LolCommand }
   | { kind: "state"; state: LolState }
-  | { kind: "account"; account: LolAccount }
+  | { kind: "history"; history: LolMatchHistory }
   | { kind: "error"; message: string };
 
 export type LolServerMessage =
   | { kind: "unauthorized" }
   | { kind: "host"; online: boolean }
   | { kind: "state"; state: LolState }
-  /** The account last logged in on the PC, even with the client closed now. */
-  | { kind: "account"; account: LolAccount }
+  /** The match history of the account last logged in on the PC, even with the client closed now. */
+  | { kind: "history"; history: LolMatchHistory }
   | { kind: "command"; command: LolCommand }
   | { kind: "error"; message: string };

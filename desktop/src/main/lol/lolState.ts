@@ -1,5 +1,4 @@
 import type {
-  LolAccount,
   LolActionType,
   LolChampSelect,
   LolChampSelectAction,
@@ -172,35 +171,6 @@ export async function readLolState(
   }
 
   return { clientOpen: true, phase, autoAccept, readyCheck, champSelect, runePages };
-}
-
-/** The logged-in Riot account; null until the client knows it (or without a Riot ID). */
-export function mapAccount(summoner: unknown, locale: unknown): LolAccount | null {
-  if (!isRaw(summoner)) return null;
-  const gameName = str(summoner.gameName);
-  const tagLine = str(summoner.tagLine);
-  if (!gameName || !tagLine) return null;
-  const region = isRaw(locale) ? str(locale.region).toLowerCase() : "";
-  return { gameName, tagLine, region: region || "br" };
-}
-
-export async function readAccount(request: LcuRequest): Promise<LolAccount | null> {
-  const [summoner, locale] = await Promise.all([
-    get(request, "/lol-summoner/v1/current-summoner"),
-    get(request, "/riotclient/region-locale"),
-  ]);
-  return mapAccount(summoner, locale);
-}
-
-/** The account file the bridge keeps; anything that isn't one is ignored. */
-export function parseSavedAccount(text: string): LolAccount | null {
-  try {
-    const value = JSON.parse(text) as unknown;
-    if (!isRaw(value)) return null;
-    return mapAccount(value, { region: value.region });
-  } catch {
-    return null;
-  }
 }
 
 export async function readRunePages(request: LcuRequest): Promise<LolRunePage[]> {

@@ -31,6 +31,8 @@ export interface SummonerSpell {
 }
 
 export interface GameData {
+  /** Data Dragon's version, for icons fetched by id (items, profile icons); "" when offline. */
+  version: string;
   champions: Map<number, Champion>;
   styles: RuneStyle[];
   spells: Map<number, SummonerSpell>;
@@ -48,6 +50,10 @@ async function getJson<T>(url: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** An item's icon; items aren't loaded up front, only drawn by id. */
+export const itemIcon = (data: GameData, id: number) => `${BASE}/cdn/${data.version}/img/item/${id}.png`;
+export const profileIcon = (data: GameData, id: number) => `${BASE}/cdn/${data.version}/img/profileicon/${id}.png`;
+
 export async function loadGameData(): Promise<GameData> {
   const [version] = await getJson<string[]>(`${BASE}/api/versions.json`);
   const data = `${BASE}/cdn/${version}/data/pt_BR`;
@@ -61,6 +67,7 @@ export async function loadGameData(): Promise<GameData> {
   const rune = (raw: RawRune): Rune => ({ id: raw.id, name: raw.name, icon: `${BASE}/cdn/img/${raw.icon}` });
 
   return {
+    version,
     champions: new Map(
       Object.values(champions.data).map((champion) => [
         Number(champion.key),

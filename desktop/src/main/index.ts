@@ -415,7 +415,7 @@ function registerIpc(): void {
     loadSession: async () =>
       safeStorage.isEncryptionAvailable() ? ((await sessionStore.load())?.session ?? null) : null,
     settingsPath: path.join(app.getPath("userData"), "lol.json"),
-    accountPath: path.join(app.getPath("userData"), "lol-account.json"),
+    historyPath: path.join(app.getPath("userData"), "lol-history.json"),
   });
   lolBridge.start().catch((error: unknown) => console.error("LoL bridge failed to start:", error));
   let loginInProgress: Promise<StoredLogin> | null = null;

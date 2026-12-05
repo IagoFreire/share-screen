@@ -75,7 +75,7 @@ interface Tab {
 async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
   root.replaceChildren(h("p", { class: "m-status" }, "Carregando…"));
   // The lives work even if Data Dragon is unreachable; only names and icons are missing.
-  const data = await loadGameData().catch(() => ({ champions: new Map(), styles: [], spells: new Map() }));
+  const data = await loadGameData().catch(() => ({ version: "", champions: new Map(), styles: [], spells: new Map() }));
   const name = login.user.globalName ?? login.user.username;
 
   let state: LolState | null = null;
@@ -101,6 +101,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
     pc.textContent = hostOnline ? "PC conectado" : "PC desconectado";
     matchDot.hidden = !(state?.readyCheck || state?.champSelect?.myAction?.inProgress);
     lol.show(state, hostOnline);
+    profile.setLive(hostOnline && (state?.clientOpen ?? false));
   }
 
   const protocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -117,14 +118,14 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
       hostOnline = online;
       render();
     },
-    onAccount: (account) => profile.show(account),
+    onHistory: (history) => profile.show(history),
     onError: showError,
     onUnauthorized: logOut,
   });
 
   const lol = createLolTab(data, socket.command);
   const lives = createLivesTab(login, logOut);
-  const profile = createProfileTab();
+  const profile = createProfileTab(data);
   const tabs: Tab[] = [
     { key: "lives", label: "Lives", title: "Ao vivo", svg: ICON_LIVES, element: lives.element },
     { key: "lol", label: "LoL", title: "LoL", svg: ICON_MATCH, element: lol.element },
@@ -151,7 +152,6 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
     // The lives come straight from the relay; only the LoL tabs need Janja on the PC.
     pc.hidden = key === "lives";
     lives.setActive(key === "lives");
-    profile.setActive(key === "profile");
     window.scrollTo(0, 0);
   }
 

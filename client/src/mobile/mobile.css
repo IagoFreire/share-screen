@@ -1116,43 +1116,223 @@ button.m-card:active {
 }
 
 
-/* --- Profile (DeepLOL) --- */
-/* Fills the space between the header and the tab bar: the site scrolls inside itself. */
-.m-profile:not([hidden]) {
-  position: fixed;
-  inset: var(--m-header, 64px) 0 var(--m-tabbar, 64px) 0;
-  display: flex;
-  flex-direction: column;
+
+/* ---------- Perfil: match history (op.gg style) ---------- */
+
+.m-history {
+  --m-win: #5383e8;
+  --m-win-soft: rgba(83, 131, 232, 0.14);
+  --m-loss: #e84057;
+  --m-loss-soft: rgba(232, 64, 87, 0.14);
+  --m-remake: #9aa0a6;
+  --m-remake-soft: rgba(154, 160, 166, 0.12);
+  display: grid;
+  gap: 12px;
 }
-.m-profile-bar {
+
+.m-history-head {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--m-line);
 }
-.m-profile-bar .m-card-text {
+
+.m-history-head .m-card-text {
   flex: 1;
   min-width: 0;
 }
-.m-profile-bar .m-button {
+
+.m-history-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
   flex: none;
-  text-decoration: none;
+  background: var(--m-surface);
 }
-.m-profile-view {
-  position: relative;
-  flex: 1;
+
+.m-history-list {
+  display: grid;
+  gap: 8px;
+}
+
+.m-match {
+  --m-result: var(--m-loss);
+  --m-result-soft: var(--m-loss-soft);
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, var(--m-result-soft), var(--m-surface) 70%);
+  box-shadow: inset 4px 0 0 var(--m-result);
+}
+
+.m-match.is-win {
+  --m-result: var(--m-win);
+  --m-result-soft: var(--m-win-soft);
+}
+
+.m-match.is-remake {
+  --m-result: var(--m-remake);
+  --m-result-soft: var(--m-remake-soft);
+}
+
+.m-match-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--m-muted, #b5bac1);
+  white-space: nowrap;
+}
+
+.m-match-result {
+  color: var(--m-result);
+  font-size: 13px;
+}
+
+.m-match-queue {
   overflow: hidden;
-  background: var(--m-bg);
+  text-overflow: ellipsis;
 }
-/* Sized and scaled by profileTab.ts fit(). */
-.m-profile-frame {
+
+.m-match-ago {
+  margin-left: auto;
+}
+
+.m-match-body {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m-match-champ {
+  position: relative;
+  flex: none;
+}
+
+.m-match-portrait {
+  display: block;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+}
+
+.m-match-level {
   position: absolute;
-  top: 0;
-  left: 0;
-  border: 0;
-  transform-origin: 0 0;
+  right: -3px;
+  bottom: -3px;
+  min-width: 18px;
+  padding: 1px 4px;
+  border-radius: 9px;
+  background: #1e1f22;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
 }
-.m-profile .m-status {
-  margin: 24px 16px;
+
+.m-match-spells,
+.m-match-runes {
+  display: grid;
+  gap: 2px;
+  flex: none;
+}
+
+.m-match-spells img,
+.m-match-spells span,
+.m-match-runes img,
+.m-match-runes span {
+  display: block;
+  width: 21px;
+  height: 21px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.m-match-runes img,
+.m-match-runes span {
+  border-radius: 50%;
+}
+
+.m-match-runes .is-sub {
+  padding: 3px;
+}
+
+.m-match-kda {
+  display: grid;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.m-match-kda strong {
+  font-size: 16px;
+}
+
+.m-match-kda em {
+  font-style: normal;
+  color: var(--m-loss);
+}
+
+.m-match-kda span,
+.m-match-stats {
+  font-size: 11px;
+  color: var(--m-muted, #b5bac1);
+}
+
+.m-match-stats {
+  display: grid;
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.m-match-stats .is-kp {
+  color: var(--m-loss);
+}
+
+.m-match-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-match-items {
+  display: flex;
+  gap: 2px;
+}
+
+.m-match-items img,
+.m-match-items span {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.m-match-items .is-trinket {
+  margin-left: 3px;
+  border-radius: 50%;
+}
+
+.m-match-teams {
+  display: grid;
+  gap: 2px;
+}
+
+.m-match-team {
+  display: flex;
+  gap: 2px;
+}
+
+.m-match-team img,
+.m-match-team span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.m-match-team .is-me {
+  box-shadow: 0 0 0 1.5px var(--m-text);
 }

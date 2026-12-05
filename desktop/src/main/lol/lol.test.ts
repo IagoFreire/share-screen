@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { parseCommand } from "./commands";
 import { parseInstallPath, parseLockfile } from "./lcu";
-import { mapAccount, mapChampSelect, mapRecommended, parseSavedAccount } from "./lolState";
+import { mapChampSelect, mapRecommended } from "./lolState";
+import { mapAccount, mapGame, parseSavedHistory } from "./matchHistory";
 
 describe("lockfile", () => {
   test("reads port and password", () => {
@@ -101,28 +102,91 @@ describe("recommended pages", () => {
   });
 });
 
-describe("account", () => {
+describe("match history", () => {
+  const player = (id: number, teamId: number, championId: number, kills: number) => ({
+    participantId: id,
+    teamId,
+    championId,
+    spell1Id: 4,
+    spell2Id: 14,
+    stats: {
+      win: teamId === 100,
+      kills,
+      deaths: 2,
+      assists: 5,
+      champLevel: 15,
+      totalMinionsKilled: 150,
+      neutralMinionsKilled: 12,
+      perk0: 8112,
+      perkSubStyle: 8200,
+      item0: 3020,
+      item6: 3340,
+    },
+  });
+  const fullGame = {
+    gameId: 77,
+    queueId: 420,
+    gameMode: "CLASSIC",
+    gameCreation: 1_700_000_000_000,
+    gameDuration: 1800,
+    participants: [player(1, 100, 103, 6), player(2, 100, 64, 4), player(3, 200, 238, 9)],
+    participantIdentities: [
+      { participantId: 1, player: { puuid: "other" } },
+      { participantId: 2, player: { puuid: "me" } },
+      { participantId: 3, player: { puuid: "enemy" } },
+    ],
+  };
+
+  test("reads a full game from this player's side", () => {
+    const match = mapGame(fullGame, "me");
+
+    expect(match).toMatchObject({
+      gameId: 77,
+      queueId: 420,
+      win: true,
+      remake: false,
+      championId: 64,
+      kills: 4,
+      teamKills: 10,
+      cs: 162,
+      keystoneId: 8112,
+      subStyleId: 8200,
+      spellIds: [4, 14],
+      allies: [103, 64],
+      enemies: [238],
+    });
+    expect(match?.items).toEqual([3020, 0, 0, 0, 0, 0, 3340]);
+  });
+
+  test("reads the list's game, which holds only this player", () => {
+    const listed = { ...fullGame, participants: [player(1, 200, 238, 3)], participantIdentities: [] };
+
+    expect(mapGame(listed, "me")).toMatchObject({ championId: 238, win: false, teamKills: 3, enemies: [] });
+  });
+
+  test("finds nothing for a player not in the game", () => {
+    expect(mapGame(fullGame, "stranger")).toBeNull();
+    expect(mapGame(null, "me")).toBeNull();
+  });
+
   test("reads the Riot ID and the region as stats sites write it", () => {
-    expect(mapAccount({ gameName: "Iago", tagLine: "SNP", puuid: "x" }, { region: "BR", locale: "pt_BR" })).toEqual({
+    expect(mapAccount({ gameName: "Iago", tagLine: "SNP", profileIconId: 7, summonerLevel: 300 }, { region: "BR" })).toEqual({
       gameName: "Iago",
       tagLine: "SNP",
       region: "br",
+      profileIconId: 7,
+      level: 300,
     });
-  });
-
-  test("waits for a Riot ID, and assumes Brazil without a region", () => {
     expect(mapAccount({ gameName: "", tagLine: "" }, null)).toBeNull();
-    expect(mapAccount(null, null)).toBeNull();
     expect(mapAccount({ gameName: "Iago", tagLine: "SNP" }, null)?.region).toBe("br");
   });
 
-  test("keeps only a saved file that holds an account", () => {
-    expect(parseSavedAccount('{"gameName":"Iago","tagLine":"SNP","region":"euw"}')).toEqual({
-      gameName: "Iago",
-      tagLine: "SNP",
-      region: "euw",
-    });
-    expect(parseSavedAccount("{}")).toBeNull();
-    expect(parseSavedAccount("not json")).toBeNull();
+  test("keeps only a saved file that holds a history", () => {
+    const saved = parseSavedHistory(
+      '{"account":{"gameName":"Iago","tagLine":"SNP","region":"euw","profileIconId":1,"level":30},"matches":[],"updatedAt":5}',
+    );
+    expect(saved?.account).toEqual({ gameName: "Iago", tagLine: "SNP", region: "euw", profileIconId: 1, level: 30 });
+    expect(parseSavedHistory('{"account":{},"matches":[]}')).toBeNull();
+    expect(parseSavedHistory("not json")).toBeNull();
   });
 });
