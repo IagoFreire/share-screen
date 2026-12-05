@@ -17,6 +17,7 @@ import { createLivesTab } from "./livesTab.js";
 import { connectLol } from "./lolSocket.js";
 import { createLolTab } from "./lolTab.js";
 import { createProfileTab } from "./profileTab.js";
+import { createInstallButton } from "./install.js";
 
 /** Entry point for mobile.html, the installable phone app. */
 
@@ -110,6 +111,12 @@ function pairForm(): HTMLElement {
 
 function renderLogin(root: HTMLElement): void {
   const failed = window.location.hash === "#error=login";
+  const installHelp = h("p", { class: "m-install-help" });
+  installHelp.hidden = true;
+  const install = createInstallButton((message) => {
+    installHelp.textContent = message;
+    installHelp.hidden = false;
+  });
   const form = pairForm();
   form.hidden = true;
   const showCode = h(
@@ -129,6 +136,8 @@ function renderLogin(root: HTMLElement): void {
     h(
       "main",
       { class: "m-login" },
+      h("div", { class: "m-login-install" }, install),
+      installHelp,
       h("img", { src: "/janja.png", alt: "" }),
       h("h1", {}, "Janja"),
       h("p", {}, "Lives dos seus servidores e o LoL do seu PC, no celular."),
@@ -298,6 +307,7 @@ async function startApp(root: HTMLElement, login: StoredLogin): Promise<void> {
       "header",
       { class: "m-head" },
       h("div", { class: "m-head-title" }, title, pc),
+      createInstallButton(showError),
       h(
         "button",
         {

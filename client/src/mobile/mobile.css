@@ -88,6 +88,35 @@ select {
   background: var(--m-green);
   box-shadow: 0 0 0 3px rgba(35, 165, 90, 0.2);
 }
+/* "Instalar" (install.ts): only while the app isn't on the home screen yet. */
+.m-install {
+  flex: none;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--m-blurple);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+.m-install:active {
+  filter: brightness(0.9);
+}
+.m-install[hidden] {
+  display: none;
+}
+.m-login-install {
+  position: absolute;
+  top: calc(16px + var(--m-top));
+  right: 16px;
+}
+.m-login .m-install-help {
+  margin: 0;
+  max-width: 320px;
+  color: var(--m-text);
+  font-size: 14px;
+}
 .m-me {
   display: grid;
   padding: 0;
