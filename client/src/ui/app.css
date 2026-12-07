@@ -1555,3 +1555,67 @@ body.viewer .status {
   color: #949ba4;
   font-size: 12px;
 }
+
+/* --- The 6-digit login code (ui/pairCodeView.ts): desktop "Conectar celular", Activity "Código de login" --- */
+.pair-body {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 8px 20px 22px;
+}
+
+.pair-code {
+  padding: 12px 22px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  font-size: 40px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+.pair-code.is-expired {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+
+.pair-status {
+  margin: 0;
+  opacity: 0.7;
+  font-size: 13px;
+}
+
+/* The Activity's "Código de login" card (ui/loginCodePanel.ts), over the player like the broadcasts list. */
+.login-code-panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 8;
+  width: min(340px, calc(100% - 1.5rem));
+  box-sizing: border-box;
+  padding: 14px 16px 4px;
+  border-radius: 10px;
+  background: #1e1f22;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  color: #f2f3f5;
+  line-height: 1.35;
+  transform: translate(-50%, -50%);
+}
+
+.login-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.login-code-text {
+  margin: 6px 0 0;
+  color: #b5bac1;
+  font-size: 13px;
+}
+
+.login-code-panel .pair-body {
+  padding: 12px 0 14px;
+}

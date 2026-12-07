@@ -55,7 +55,7 @@ const PAIR_ERRORS: Record<number, string> = {
   429: "Muitas tentativas. Espere um minuto e tente de novo.",
 };
 
-/** "Entrar com código do PC": the code the logged-in Janja shows in "Conectar celular". */
+/** "Entrar com código": the code from the Janja's "Conectar celular" or the Activity's phone button. */
 async function pairWithCode(code: string): Promise<void> {
   const response = await fetch("/api/mobile/pair", {
     method: "POST",
@@ -85,7 +85,7 @@ function pairForm(): HTMLElement {
   const form = h(
     "form",
     { class: "m-pair" },
-    h("p", {}, "No Janja do PC, clique no ícone de celular ao lado do seu nome e digite o código aqui."),
+    h("p", {}, "No Janja do PC ou na atividade do Discord, toque no ícone de celular, gere um código e digite aqui."),
     input,
     error,
     submit,
@@ -130,7 +130,7 @@ function renderLogin(root: HTMLElement): void {
         form.querySelector("input")?.focus();
       },
     },
-    "Entrar com código do PC",
+    "Entrar com código",
   );
   root.replaceChildren(
     h(

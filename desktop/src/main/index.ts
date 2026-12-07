@@ -450,6 +450,18 @@ function registerIpc(): void {
     return toIpcResult(loginInProgress);
   });
 
+  ipcMain.handle("desktop:login-with-code", async (event, code: unknown) => {
+    assertTrustedSender(event);
+    return toIpcResult(
+      redeemLoginCode(code).then(async (login) => {
+        if (safeStorage.isEncryptionAvailable()) await sessionStore.save(login);
+        lolBridge.reconnect();
+        showMainWindow();
+        return login;
+      }),
+    );
+  });
+
   ipcMain.handle("desktop:cancel-login", async (event) => {
     assertTrustedSender(event);
     loginAbort?.abort();
@@ -484,6 +496,27 @@ async function exchangeLoginCode(code: string): Promise<DesktopLoginResponse> {
   });
   if (!response.ok) throw new Error(`POST /api/desktop/login failed with HTTP ${response.status}.`);
   return (await response.json()) as DesktopLoginResponse;
+}
+
+/** "Entrar com código": a code made by the Activity, the phone or another Janja. */
+async function redeemLoginCode(code: unknown): Promise<StoredLogin> {
+  const digits = typeof code === "string" ? code.replace(/\s/g, "") : "";
+  if (!/^\d{6}$/.test(digits)) throw new Error("O código tem 6 números.");
+  let response: Response;
+  try {
+    response = await fetch(`${serverOrigin}/api/desktop/pair-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: digits }),
+    });
+  } catch {
+    throw new Error("Sem conexão com o servidor. Tente de novo.");
+  }
+  if (response.status === 401) throw new Error("Código errado ou vencido. Gere outro e tente de novo.");
+  if (response.status === 429) throw new Error("Muitas tentativas. Espere um minuto.");
+  if (!response.ok) throw new Error("Não deu para entrar. Tente de novo.");
+  const body = (await response.json()) as DesktopLoginResponse;
+  return { session: body.session, user: body.user };
 }
 
 // The data folder from before the rename (see appIdentity.ts) -- set before anything

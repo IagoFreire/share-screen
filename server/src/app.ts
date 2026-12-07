@@ -132,6 +132,23 @@ export function createApp(): Express {
     }
   });
 
+  // "Código de login" in the Activity: Discord itself says whose token this is, so the
+  // code logs the phone or desktop app into that same account.
+  app.post("/api/activity/pair-code", async (req, res) => {
+    const header = req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
+    if (!token || token.length > 200) {
+      res.status(401).json({ error: "missing-token" });
+      return;
+    }
+    try {
+      res.json(pairCodes.issue(await fetchDiscordUser(token)));
+    } catch (error) {
+      console.warn("Activity login code refused:", (error as Error).message);
+      res.status(401).json({ error: "invalid-token" });
+    }
+  });
+
   app.use("/api/desktop", createDesktopApi());
   app.use("/api/mobile", createMobileApi());
 

@@ -23,6 +23,7 @@ import {
   ICON_LIST,
   ICON_MUTED,
   ICON_DOWNLOAD,
+  ICON_PHONE,
   ICON_OPEN_EXTERNAL,
   ICON_END_STREAM,
   ICON_REFRESH,
@@ -38,6 +39,7 @@ import { createAppAudioControl } from "./appAudioControl.js";
 import { attachAlertMenu } from "./alertMenu.js";
 import { createGainControl } from "./gainControl.js";
 import { createViewersMenu } from "./viewersMenu.js";
+import { openLoginCodePanel } from "./loginCodePanel.js";
 import { createLoadingOverlay } from "./loadingOverlay.js";
 
 /** Where the desktop app (Janja) is downloaded from. */
@@ -60,6 +62,8 @@ export interface MountAppOptions {
   /** Forwarded to the server for the optional voice-channel membership check, and to
    *  the presenter tab so its own "join" can pass the same check. */
   guildId: string | null;
+  /** The Activity's Discord token: proves who asks for a "Código de login". */
+  accessToken: string;
   setStatus: (text: string) => void;
 }
 
@@ -116,6 +120,7 @@ export function mountApp(options: MountAppOptions): void {
             <button id="mute-btn" class="icon-btn" type="button" title="Mudo">${ICON_VOLUME}</button>
             <input id="volume-slider" class="volume-slider" type="range" min="0" max="100" value="100" style="--fill: 100%" />
           </div>
+          <button id="login-code-btn" class="icon-btn" type="button" title="Código para entrar no celular ou no Janja do PC">${ICON_PHONE}</button>
           <button id="download-app-btn" class="icon-btn" type="button" title="Baixar o app para Windows">${ICON_DOWNLOAD}</button>
           <button id="watch-external-btn" class="icon-btn" type="button" title="Assistir numa aba do navegador">${ICON_OPEN_EXTERNAL}</button>
           <button id="fullscreen-btn" class="icon-btn" type="button" title="Tela cheia">${ICON_FULLSCREEN_ENTER}</button>
@@ -775,6 +780,9 @@ export function mountApp(options: MountAppOptions): void {
   watchExternalButton.addEventListener("click", () => void openWatchTab());
 
   downloadAppButton.addEventListener("click", () => void openDownloadPage());
+  root
+    .querySelector<HTMLButtonElement>("#login-code-btn")!
+    .addEventListener("click", () => openLoginCodePanel(player, options.accessToken));
 
   /** The desktop app's installers live on the GitHub releases page. */
   async function openDownloadPage(): Promise<void> {

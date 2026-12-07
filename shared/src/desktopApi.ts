@@ -81,6 +81,11 @@ export interface DesktopApi {
   login(): Promise<StoredLogin>;
   /** Gives up on a login still waiting for the browser; the pending login() rejects. */
   cancelLogin(): Promise<void>;
+  /**
+   * Logs in with a 6-digit code from the Activity, the phone or another Janja instead
+   * of Discord. Rejects with a pt-BR message. Missing on apps before 0.15.0.
+   */
+  loginWithCode?(code: string): Promise<StoredLogin>;
   getStoredLogin(): Promise<StoredLogin | null>;
   logout(): Promise<void>;
   /** Tells the tray whether a broadcast is live. */

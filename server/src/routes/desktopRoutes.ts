@@ -13,8 +13,8 @@ export interface DesktopRouterDeps {
   fetchUser(accessToken: string): Promise<DesktopUser>;
   /** Rejects (VoiceLookupError) when Discord couldn't answer, resolves null when not in voice. */
   locateVoice(userId: string): Promise<VoiceLocation | null>;
-  /** "Conectar celular": a code the phone types in to log into the same account. */
-  pairCodes: Pick<PairCodes, "issue">;
+  /** "Conectar celular" hands codes out; "Entrar com código" takes one from the phone's sibling, the Activity or another PC. */
+  pairCodes: Pick<PairCodes, "issue" | "redeem">;
   now(): number;
   secret: string;
 }
@@ -61,6 +61,22 @@ export function createDesktopRouter(deps: DesktopRouterDeps): Router {
   // Lets the app check a stored session at startup without touching Discord at all.
   router.get("/me", sessionGuard, (_req, res) => {
     res.json({ userId: res.locals.userId as string });
+  });
+
+  // "Entrar com código": a code made by a logged-in Janja or the Activity, instead of Discord.
+  router.post("/pair-login", (req, res) => {
+    const { code } = (req.body ?? {}) as { code?: unknown };
+    if (typeof code !== "string" || code.length > 20) {
+      res.status(400).json({ error: "bad-code" });
+      return;
+    }
+    const result = deps.pairCodes.redeem(code);
+    if (!result.ok) {
+      res.status(result.reason === "too-many" ? 429 : 401).json({ error: result.reason });
+      return;
+    }
+    const body: DesktopLoginResponse = { session: createSessionToken(result.user.id, deps.now(), deps.secret), user: result.user };
+    res.json(body);
   });
 
   // The session proves who asks; the rest is only how the phone shows the account. An

@@ -159,6 +159,13 @@ async function boot(api: DesktopApi, content: HTMLElement): Promise<void> {
       startLoggedIn(api, content, login);
     },
     () => void api.cancelLogin(),
+    api.loginWithCode
+      ? async (code) => {
+          const login = await api.loginWithCode!(code);
+          voteMemory.remember(login.user.id);
+          startLoggedIn(api, content, login);
+        }
+      : undefined,
   );
 }
 

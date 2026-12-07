@@ -39,7 +39,7 @@ async function main(): Promise<void> {
     const wsProtocol = window.location.protocol === "https:" ? "wss" : "ws";
     const wsUrl = `${wsProtocol}://${window.location.host}/ws`;
 
-    mountApp({ roomId, wsUrl, userId: auth.userId, guildId: auth.guildId, setStatus });
+    mountApp({ roomId, wsUrl, userId: auth.userId, guildId: auth.guildId, accessToken: auth.accessToken, setStatus });
   } catch (error) {
     console.error("Failed to bootstrap Discord SDK:", error);
     setStatus("Falha ao conectar ao Discord. Veja o console para detalhes.");

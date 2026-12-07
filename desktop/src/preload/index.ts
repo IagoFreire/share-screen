@@ -27,6 +27,13 @@ const api: DesktopApi = {
     if (!result.ok) throw new Error(result.message);
     return result.value;
   },
+  loginWithCode: async (code) => {
+    const result = (await ipcRenderer.invoke("desktop:login-with-code", code)) as
+      | { ok: true; value: StoredLogin }
+      | { ok: false; message: string };
+    if (!result.ok) throw new Error(result.message);
+    return result.value;
+  },
   cancelLogin: () => ipcRenderer.invoke("desktop:cancel-login") as Promise<void>,
   getStoredLogin: () => ipcRenderer.invoke("desktop:get-stored-login") as Promise<StoredLogin | null>,
   logout: () => ipcRenderer.invoke("desktop:logout") as Promise<void>,

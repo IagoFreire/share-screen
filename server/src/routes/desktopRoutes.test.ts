@@ -158,3 +158,32 @@ describe("POST /pair-code", () => {
     expect(response.status).toBe(401);
   });
 });
+
+describe("POST /pair-login", () => {
+  it("swaps a code for a session of the account that made it", async () => {
+    const pairCodes = createPairCodes({ now: () => NOW, randomCode: () => "654321" });
+    pairCodes.issue(USER);
+    const base = await start({ pairCodes });
+
+    const response = await fetch(`${base}/pair-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "654 321" }),
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { session: string; user: DesktopUser };
+    expect(body.user).toEqual(USER);
+    expect(verifySessionToken(body.session, NOW, SECRET)).toBe("42");
+  });
+
+  it("refuses a wrong code", async () => {
+    const base = await start();
+    const response = await fetch(`${base}/pair-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "000000" }),
+    });
+    expect(response.status).toBe(401);
+  });
+});
