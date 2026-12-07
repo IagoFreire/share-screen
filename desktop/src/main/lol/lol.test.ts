@@ -65,6 +65,43 @@ describe("mapChampSelect", () => {
   });
 });
 
+describe("ARAM", () => {
+  test("reads the bench and rerolls, with the queue's name", () => {
+    const session = {
+      localPlayerCellId: 1,
+      benchEnabled: true,
+      benchChampions: [{ championId: 22, isPriority: false }, { championId: 51 }],
+      rerollsRemaining: 2,
+      allowRerolling: true,
+      myTeam: [
+        { cellId: 0, championId: 17 },
+        { cellId: 1, championId: 103 },
+      ],
+      theirTeam: [{ championId: 0 }],
+      actions: [],
+    };
+
+    const result = mapChampSelect(session, [], [], "ARAM: Caos");
+
+    expect(result?.aram).toEqual({ modeName: "ARAM: Caos", bench: [22, 51], rerollsRemaining: 2, canReroll: true });
+    expect(result?.myAction).toBeNull();
+    expect(result?.myTeam[1]).toEqual({ championId: 103, position: "", isMe: true });
+  });
+
+  test("reads the older bench list and leaves draft modes without one", () => {
+    const base = { localPlayerCellId: 0, myTeam: [{ cellId: 0 }], theirTeam: [], actions: [] };
+    expect(mapChampSelect({ ...base, benchEnabled: true, benchChampionIds: [7, 0] }, [], [])?.aram?.bench).toEqual([7]);
+    expect(mapChampSelect(base, [], [])?.aram).toBeUndefined();
+  });
+
+  test("accepts a bench swap and a reroll, nothing malformed", () => {
+    expect(parseCommand({ kind: "bench-swap", championId: 22 })).toEqual({ kind: "bench-swap", championId: 22 });
+    expect(parseCommand({ kind: "bench-swap", championId: "22/../x" })).toBeNull();
+    expect(parseCommand({ kind: "bench-swap", championId: 0 })).toBeNull();
+    expect(parseCommand({ kind: "reroll", extra: 1 })).toEqual({ kind: "reroll" });
+  });
+});
+
 describe("recommended pages", () => {
   const perks = [8112, 8139, 8138, 8135, 8226, 8210, 5008, 5008, 5011].map((id) => ({ id }));
 

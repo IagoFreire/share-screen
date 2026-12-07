@@ -55,6 +55,10 @@ export function parseCommand(value: unknown): LolCommand | null {
       if (!isId(spell1Id) || !isId(spell2Id) || spell1Id === 0 || spell2Id === 0 || spell1Id === spell2Id) return null;
       return { kind: command.kind, spell1Id, spell2Id };
     }
+    case "bench-swap":
+      return isId(command.championId) && command.championId > 0 ? { kind: command.kind, championId: command.championId } : null;
+    case "reroll":
+      return { kind: command.kind };
     default:
       return null;
   }
@@ -99,5 +103,9 @@ export async function runCommand(
         spell1Id: command.spell1Id,
         spell2Id: command.spell2Id,
       });
+    case "bench-swap":
+      return call(request, "POST", `/lol-champ-select/v1/session/bench/swap/${command.championId}`);
+    case "reroll":
+      return call(request, "POST", "/lol-champ-select/v1/session/my-selection/reroll");
   }
 }

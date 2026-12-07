@@ -1,5 +1,6 @@
 import type {
   LolActionType,
+  LolAramSelect,
   LolChampSelect,
   LolChampSelectAction,
   LolRecommendedPage,
@@ -44,7 +45,29 @@ function myAction(session: Raw, cellId: number): LolChampSelectAction | null {
   };
 }
 
-export function mapChampSelect(session: unknown, pickable: unknown, bannable: unknown): LolChampSelect | null {
+/**
+ * The bench, in modes that have one. Newer clients list `benchChampions` as objects,
+ * older ones `benchChampionIds` as numbers.
+ */
+export function mapAram(session: Raw, modeName: string): LolAramSelect | undefined {
+  if (session.benchEnabled !== true) return undefined;
+  const bench = Array.isArray(session.benchChampions)
+    ? list(session.benchChampions).map((entry) => num(entry.championId)).filter((id) => id > 0)
+    : ids(session.benchChampionIds);
+  return {
+    modeName,
+    bench,
+    rerollsRemaining: num(session.rerollsRemaining),
+    canReroll: session.allowRerolling === true,
+  };
+}
+
+export function mapChampSelect(
+  session: unknown,
+  pickable: unknown,
+  bannable: unknown,
+  modeName = "",
+): LolChampSelect | null {
   if (!isRaw(session) || !Array.isArray(session.myTeam)) return null;
   const cellId = num(session.localPlayerCellId);
   const me = list(session.myTeam).find((member) => member.cellId === cellId);
@@ -73,7 +96,15 @@ export function mapChampSelect(session: unknown, pickable: unknown, bannable: un
     availableIds: allowed.filter((id) => !taken.has(id)),
     mySpells: [num(me?.spell1Id), num(me?.spell2Id)],
     recommended: [],
+    ...(session.benchEnabled === true ? { aram: mapAram(session, modeName) } : {}),
   };
+}
+
+/** The current queue's map and name, from the gameflow session. */
+function readQueue(gameflow: unknown): { mapId: number; name: string } {
+  const gameData = isRaw(gameflow) && isRaw(gameflow.gameData) ? gameflow.gameData : {};
+  const queue = isRaw(gameData.queue) ? gameData.queue : {};
+  return { mapId: num(queue.mapId) || DEFAULT_MAP_ID, name: str(queue.description) || str(queue.shortName) };
 }
 
 const RUNE_PAGE_PERKS = 9;
@@ -108,14 +139,15 @@ const DEFAULT_MAP_ID = 11;
  */
 let recommendedCache: { key: string; pages: LolRecommendedPage[] } | null = null;
 
-async function readRecommended(request: LcuRequest, champSelect: LolChampSelect): Promise<LolRecommendedPage[]> {
+async function readRecommended(
+  request: LcuRequest,
+  champSelect: LolChampSelect,
+  mapId: number,
+): Promise<LolRecommendedPage[]> {
   const me = champSelect.myTeam.find((member) => member.isMe);
   if (!me?.championId) return [];
   // Blind and ARAM have no assigned lane; the client files those suggestions under NONE.
   const position = me.position || "NONE";
-  const gameflow = await get(request, "/lol-gameflow/v1/session");
-  const gameData = isRaw(gameflow) && isRaw(gameflow.gameData) ? gameflow.gameData : {};
-  const mapId = (isRaw(gameData.queue) ? num(gameData.queue.mapId) : 0) || DEFAULT_MAP_ID;
   const key = `${me.championId}:${position}:${mapId}`;
   if (recommendedCache?.key === key) return recommendedCache.pages;
 
@@ -159,13 +191,17 @@ export async function readLolState(
 
   let champSelect: LolChampSelect | null = null;
   if (phase === "ChampSelect") {
-    const [session, pickable, bannable] = await Promise.all([
+    const [session, pickable, bannable, gameflow] = await Promise.all([
       get(request, "/lol-champ-select/v1/session"),
       get(request, "/lol-champ-select/v1/pickable-champion-ids"),
       get(request, "/lol-champ-select/v1/bannable-champion-ids"),
+      get(request, "/lol-gameflow/v1/session"),
     ]);
-    champSelect = mapChampSelect(session, pickable, bannable);
-    if (champSelect) champSelect = { ...champSelect, recommended: await readRecommended(request, champSelect) };
+    const queue = readQueue(gameflow);
+    champSelect = mapChampSelect(session, pickable, bannable, queue.name);
+    if (champSelect) {
+      champSelect = { ...champSelect, recommended: await readRecommended(request, champSelect, queue.mapId) };
+    }
   } else {
     recommendedCache = null;
   }

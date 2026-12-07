@@ -75,6 +75,7 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
   const readyCheck = h("div", { class: "m-ready", role: "dialog", "aria-label": "Partida encontrada" });
   readyCheck.hidden = true;
   const turn = h("div", { class: "m-turn" });
+  const aram = h("div", { class: "m-aram" });
   const teams = h("div", { class: "m-teams" });
   const bans = h("div", { class: "m-bans" });
   const search = h("input", {
@@ -100,7 +101,7 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
   // Runes come after the grid: while picking, the grid matters; once locked in, the
   // grid is gone and the runes sit right under the teams.
   const runesPanel = createRunesPanel(data, send);
-  const draft = h("div", {}, turn, teams, bans, searchBar, grid, runesPanel.element, dock);
+  const draft = h("div", {}, turn, aram, teams, bans, searchBar, grid, runesPanel.element, dock);
   const element = h(
     "section",
     {},
@@ -233,37 +234,107 @@ export function createLolTab(data: GameData, send: (command: LolCommand) => void
     );
   }
 
+  /**
+   * ARAM and its variants: no picking, the game hands out champions. Yours sits big with
+   * the reroll beside it, and the bench below trades it for one given back by the team.
+   */
+  function renderAram(select: LolChampSelect, mode: NonNullable<LolChampSelect["aram"]>): void {
+    const me = select.myTeam.find((member) => member.isMe);
+    const mine = me?.championId ? data.champions.get(me.championId) : undefined;
+    const reroll = mode.canReroll
+      ? h(
+          "button",
+          {
+            class: "m-button m-reroll",
+            type: "button",
+            disabled: mode.rerollsRemaining <= 0,
+            onClick: () => send({ kind: "reroll" }),
+          },
+          "Rolar de novo",
+          h("small", {}, mode.rerollsRemaining === 1 ? "1 restante" : `${mode.rerollsRemaining} restantes`),
+        )
+      : null;
+    const bench = mode.bench.length
+      ? h(
+          "div",
+          { class: "m-bench-grid" },
+          ...mode.bench.map((championId) =>
+            h(
+              "button",
+              {
+                class: "m-champ",
+                type: "button",
+                onClick: () => send({ kind: "bench-swap", championId }),
+              },
+              portrait(championId),
+              h("span", {}, data.champions.get(championId)?.name ?? ""),
+            ),
+          ),
+        )
+      : h("p", { class: "m-bench-empty" }, "Ninguém no banco ainda. Quem rolar de novo deixa o campeão aqui.");
+
+    aram.replaceChildren(
+      h(
+        "div",
+        { class: "m-aram-mine" },
+        portrait(me?.championId ?? 0, "m-portrait is-hero"),
+        h("div", { class: "m-aram-name" }, h("span", {}, "Seu campeão"), h("strong", {}, mine?.name ?? "Sorteando…")),
+        reroll,
+      ),
+      h(
+        "div",
+        { class: "m-bench" },
+        h("span", { class: "m-tree-title" }, "Banco · toque para trocar"),
+        bench,
+      ),
+    );
+  }
+
   function renderDraft(): void {
     draft.hidden = champSelect === null;
     if (!champSelect) return;
+    const mode = champSelect.aram;
+    aram.hidden = !mode;
+    draft.classList.toggle("is-aram", Boolean(mode));
+    if (mode) renderAram(champSelect, mode);
     const action = champSelect.myAction;
     const isBan = action?.type === "ban";
     const verb = isBan ? "Banir" : "Escolher";
     const myLane = laneName(champSelect.myTeam.find((member) => member.isMe)?.position);
 
-    turn.className = `m-turn${action?.inProgress ? (isBan ? " is-ban" : " is-pick") : ""}`;
+    turn.className = `m-turn${mode ? " is-aram" : action?.inProgress ? (isBan ? " is-ban" : " is-pick") : ""}`;
     turn.replaceChildren(
-      h(
-        "div",
-        { class: "m-turn-text" },
-        myLane ? h("em", { class: "m-turn-lane" }, `Sua rota: ${myLane}`) : null,
-        h("strong", {}, action ? (action.inProgress ? `Sua vez de ${verb.toLowerCase()}` : "Aguarde sua vez") : "Tudo pronto"),
-        h("span", {}, action?.inProgress ? "Toque num campeão e confirme" : action ? "Você já pode mostrar sua escolha" : "Sua escolha está confirmada"),
-      ),
+      mode
+        ? h(
+            "div",
+            { class: "m-turn-text" },
+            h("em", { class: "m-turn-lane" }, mode.modeName || "ARAM"),
+            h("strong", {}, "Campeões sorteados"),
+            h("span", {}, mode.canReroll ? "Troque pelo banco ou role de novo" : "Troque pelo banco"),
+          )
+        : h(
+            "div",
+            { class: "m-turn-text" },
+            myLane ? h("em", { class: "m-turn-lane" }, `Sua rota: ${myLane}`) : null,
+            h("strong", {}, action ? (action.inProgress ? `Sua vez de ${verb.toLowerCase()}` : "Aguarde sua vez") : "Tudo pronto"),
+            h("span", {}, action?.inProgress ? "Toque num campeão e confirme" : action ? "Você já pode mostrar sua escolha" : "Sua escolha está confirmada"),
+          ),
       h("span", { class: champSelect.secondsLeft <= LOW_TIME_SECONDS ? "m-timer is-low" : "m-timer" }, String(champSelect.secondsLeft)),
     );
-    teams.replaceChildren(
-      teamColumn("Seu time", champSelect.myTeam),
-      teamColumn("Inimigos", champSelect.theirTeam.map((championId) => ({ championId }))),
-    );
+    // ARAM hides the other team until the game loads: then only yours is drawn, wide.
+    const enemiesKnown = champSelect.theirTeam.some((championId) => championId > 0);
+    teams.classList.toggle("is-single", !enemiesKnown && Boolean(mode));
+    const columns = [teamColumn("Seu time", champSelect.myTeam)];
+    if (enemiesKnown || !mode) columns.push(teamColumn("Inimigos", champSelect.theirTeam.map((championId) => ({ championId }))));
+    teams.replaceChildren(...columns);
     bans.replaceChildren(...champSelect.bans.map((id) => portrait(id, "m-portrait is-ban")));
     bans.hidden = champSelect.bans.length === 0;
 
-    searchBar.hidden = !action;
-    grid.hidden = !action;
+    searchBar.hidden = !action || Boolean(mode);
+    grid.hidden = !action || Boolean(mode);
     renderLanes(action);
     // A rune page being edited brings its own "Salvar" button to the same spot.
-    dock.hidden = !action || runesPanel.isEditing();
+    dock.hidden = !action || Boolean(mode) || runesPanel.isEditing();
     confirm.className = `m-button is-block ${isBan ? "is-danger" : "is-primary"}`;
     const chosen = action?.championId ? data.champions.get(action.championId)?.name : null;
     confirm.textContent = chosen ? `${verb} ${chosen}` : `${verb}: toque num campeão`;

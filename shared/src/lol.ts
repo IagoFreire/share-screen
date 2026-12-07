@@ -39,6 +39,20 @@ export interface LolRecommendedPage {
   spellIds: number[];
 }
 
+/**
+ * ARAM and its variants (ARAM: Caos...): the game hands out champions, the bench in the
+ * middle holds the ones given back, and a reroll trades yours for a random one.
+ */
+export interface LolAramSelect {
+  /** The queue's name as the client writes it, e.g. "ARAM"; "" when unknown. */
+  modeName: string;
+  /** Champions on the bench, any of which you can swap yours for. */
+  bench: number[];
+  rerollsRemaining: number;
+  /** False in modes without rerolls. */
+  canReroll: boolean;
+}
+
 export interface LolChampSelect {
   timerPhase: string;
   secondsLeft: number;
@@ -53,6 +67,8 @@ export interface LolChampSelect {
   mySpells: number[];
   /** Suggestions for the champion this player picked or is showing; empty before that. */
   recommended: LolRecommendedPage[];
+  /** Present only in modes with a bench (ARAM); absent from apps before 0.16.0. */
+  aram?: LolAramSelect;
 }
 
 export interface LolState {
@@ -130,7 +146,11 @@ export type LolCommand =
   | { kind: "save-rune-page"; page: LolRunePageDraft }
   | { kind: "select-rune-page"; id: number }
   | { kind: "delete-rune-page"; id: number }
-  | { kind: "set-spells"; spell1Id: number; spell2Id: number };
+  | { kind: "set-spells"; spell1Id: number; spell2Id: number }
+  /** ARAM: take a champion from the bench, giving yours back. */
+  | { kind: "bench-swap"; championId: number }
+  /** ARAM: trade your champion for a random one. */
+  | { kind: "reroll" };
 
 export type LolRole = "host" | "remote";
 
