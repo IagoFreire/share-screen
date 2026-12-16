@@ -6,6 +6,22 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::auth::Login;
+use crate::relay::VoiceLocation;
+
+/// What GET /api/desktop/voice said.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VoiceLookup {
+    /// `None`: in no voice channel.
+    Found(Option<VoiceLocation>),
+    SessionInvalid,
+    /// Network or Discord trouble: keep showing the last known channel.
+    Failed,
+}
+
+#[derive(serde::Deserialize)]
+struct VoiceBody {
+    location: Option<VoiceLocation>,
+}
 
 /// Where the relay lives in production, best first: the bot served straight from home on
 /// its own port, then the plain address the Cloudflare Tunnel serves.
@@ -73,6 +89,35 @@ impl Server {
     /// The relay's /lol socket.
     pub fn lol_socket_url(&self) -> String {
         format!("{}/lol", self.origin.replacen("http", "ws", 1))
+    }
+
+    /// The relay's /ws socket, where rooms and broadcasts live.
+    pub fn relay_socket_url(&self) -> String {
+        format!("{}/ws", self.origin.replacen("http", "ws", 1))
+    }
+
+    /// GET /api/desktop/voice: which Discord voice channel the session's user is in.
+    pub async fn voice_lookup(&self, session: &str) -> VoiceLookup {
+        let response = self
+            .http
+            .get(format!("{}/api/desktop/voice", self.origin))
+            .bearer_auth(session)
+            .send()
+            .await;
+        let Ok(response) = response else {
+            return VoiceLookup::Failed;
+        };
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return VoiceLookup::SessionInvalid;
+        }
+        // A failed lookup (503) says nothing about where the user is.
+        if !response.status().is_success() {
+            return VoiceLookup::Failed;
+        }
+        match response.json::<VoiceBody>().await {
+            Ok(body) => VoiceLookup::Found(body.location),
+            Err(_) => VoiceLookup::Failed,
+        }
     }
 
     pub async fn client_id(&self) -> anyhow::Result<String> {

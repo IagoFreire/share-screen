@@ -3,7 +3,7 @@
 //! through the relay's /lol socket. A port of `desktop/src/main/lol/bridge.ts`.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -31,14 +31,6 @@ const HISTORY_RETRY_FIRST: Duration = Duration::from_secs(5);
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// What the window shows about the bridge.
-#[derive(Debug, Clone)]
-pub struct BridgeStatus {
-    pub lol: LolState,
-    /// The phone link is up (logged in and connected to the relay).
-    pub relay_connected: bool,
-}
-
 pub enum Control {
     /// After a login (Some) or logout (None): drop the relay connection and open a new one.
     Session(Option<String>),
@@ -53,7 +45,6 @@ pub struct BridgeConfig {
 }
 
 pub struct BridgeHandle {
-    pub status: Arc<Mutex<BridgeStatus>>,
     pub control: mpsc::UnboundedSender<Control>,
 }
 
@@ -147,7 +138,6 @@ impl HistoryReader {
 
 struct Bridge {
     config: BridgeConfig,
-    status: Arc<Mutex<BridgeStatus>>,
     auto_accept: bool,
     rune_pages: Vec<RunePage>,
     state: LolState,
@@ -196,13 +186,6 @@ impl Bridge {
         self.last_history_sent = key;
         self.send(&ClientMessage::History { history: &history })
             .await;
-    }
-
-    fn show(&self) {
-        if let Ok(mut status) = self.status.lock() {
-            status.lol = self.state.clone();
-            status.relay_connected = self.socket.is_some();
-        }
     }
 
     async fn read_once(&mut self) -> anyhow::Result<()> {
@@ -257,7 +240,6 @@ impl Bridge {
         }
         self.publish().await;
         self.publish_history().await;
-        self.show();
     }
 
     fn save_history(&self) {
@@ -318,7 +300,6 @@ impl Bridge {
             }
             Err(error) => eprintln!("The relay's /lol socket refused: {error}"),
         }
-        self.show();
     }
 
     /// The next message from the relay, or pending forever without a socket.
@@ -350,8 +331,7 @@ impl Bridge {
                     Some(Ok(_)) => {}
                     Some(Err(_)) | None => {
                         self.socket = None;
-                        self.show();
-                        reconnect.as_mut().reset(tokio::time::Instant::now() + RECONNECT_DELAY);
+                                        reconnect.as_mut().reset(tokio::time::Instant::now() + RECONNECT_DELAY);
                     }
                 },
                 () = &mut reconnect, if self.socket.is_none() && self.session.is_some() => {
@@ -389,14 +369,9 @@ pub fn spawn(config: BridgeConfig, session: Option<String>) -> BridgeHandle {
     let history = std::fs::read_to_string(&config.history_path)
         .ok()
         .and_then(|text| parse_saved_history(&text));
-    let status = Arc::new(Mutex::new(BridgeStatus {
-        lol: LolState::closed(auto_accept),
-        relay_connected: false,
-    }));
     let (control, receiver) = mpsc::unbounded_channel();
     let bridge = Bridge {
         config,
-        status: Arc::clone(&status),
         auto_accept,
         rune_pages: Vec::new(),
         state: LolState::closed(auto_accept),
@@ -411,5 +386,5 @@ pub fn spawn(config: BridgeConfig, session: Option<String>) -> BridgeHandle {
         last_history_sent: String::new(),
     };
     tokio::spawn(bridge.run(receiver));
-    BridgeHandle { status, control }
+    BridgeHandle { control }
 }

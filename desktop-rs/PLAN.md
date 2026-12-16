@@ -35,9 +35,12 @@ isso torna a parte de vídeo viável em Rust.
 1. **Base** — janela e tema, escolha do servidor, login com Discord (porta 53134) e com
    código, sessão guardada, sair, ponte do LoL completa (estado, comandos, histórico,
    aceitar automático). *Com isso o celular já funciona com o app Rust.*
-2. **Canais e lives** — quem está em cada canal de voz, quem está ao vivo, aviso de entrada.
+2. **Canais e lives** — a mesma interface do app atual (barra de título própria, servidores,
+   canais, painel do usuário, cabeçalho e avisos), seu canal de voz do Discord (a cada 15 s e
+   ao voltar para a janela), a sala do relay onde você está (ou o lobby, se for admin) e as
+   lives ativas. O aviso de que alguém abriu sua live vai junto com a fase 4.
 3. **Assistir** — player de live: protocolo, H.264, Opus, saída de som, tela cheia.
 4. **Transmitir** — escolher tela ou janela, capturar, codificar, som do sistema ou de um app.
-5. **Voz** — entrar no canal, microfone, sensibilidade, volume por pessoa, dispositivos.
+5. **Voz** — as salas de voz do app (lista, entrar, lives delas), entrar no canal, microfone, sensibilidade, volume por pessoa, dispositivos.
 6. **Acabamento** — bandeja, uma instância só, links `janja://`, notificações, atualização
-   pelo GitHub, enquete, "Conectar celular", instalador.
+   pelo GitHub, enquete, "Conectar celular" (o botão já está lá), instalador.

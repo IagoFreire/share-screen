@@ -6,10 +6,21 @@
 mod auth;
 mod lol;
 mod paths;
+mod place;
+mod relay;
 mod server;
+mod sidebar;
 mod ui;
 
+use std::sync::Arc;
+
 use eframe::egui;
+
+const JANJA_PNG: &[u8] = include_bytes!("../assets/janja.png");
+
+fn window_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(JANJA_PNG).unwrap_or_default()
+}
 
 const WINDOW_SIZE: [f32; 2] = [1100.0, 720.0];
 const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 480.0];
@@ -26,7 +37,10 @@ fn main() -> anyhow::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Janja")
             .with_inner_size(WINDOW_SIZE)
-            .with_min_inner_size(MIN_WINDOW_SIZE),
+            .with_min_inner_size(MIN_WINDOW_SIZE)
+            // The title bar is the app's own (shell.ts's titleBar), like the Electron window.
+            .with_decorations(false)
+            .with_icon(Arc::new(window_icon())),
         ..Default::default()
     };
     eframe::run_native(

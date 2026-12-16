@@ -1,0 +1,595 @@
+//! The "Clássico Discord" layout (views/shell.ts + desktop.css): server rail, channel
+//! sidebar with the user panel, and the main area with its header and stage.
+
+use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+
+use super::theme::{self, Weight};
+use super::widgets::{
+    Icon, initials, paint_avatar, paint_header_shadow, paint_icon, paint_live_badge,
+    paint_paragraph, paint_text,
+};
+use crate::auth::User;
+use crate::place::{LivePlace, PlaceKind};
+use crate::relay::voice::VoiceState;
+use crate::sidebar::{Channel, Server};
+
+const APP_NAME: &str = "Janja";
+const RAIL_WIDTH: f32 = 72.0;
+const SIDEBAR_WIDTH: f32 = 240.0;
+const HEADER_HEIGHT: f32 = 48.0;
+const RAIL_FACE: f32 = 48.0;
+const USER_PANEL_HEIGHT: f32 = 8.0 + 32.0 + 8.0 + 36.0 + 8.0;
+
+pub struct ShellModel<'a> {
+    pub servers: &'a [Server],
+    pub selected: Option<usize>,
+    pub user: &'a User,
+    pub voice: &'a VoiceState,
+    /// Where the player is connected (the admins' lobby included).
+    pub place: Option<&'a LivePlace>,
+    /// Where "Transmitir" would send a live.
+    pub transmit: Option<&'a LivePlace>,
+    /// The broadcast on screen: (room, slot).
+    pub watching: Option<(&'a str, u8)>,
+}
+
+pub enum ShellAction {
+    SelectServer(Option<String>),
+    /// Read by the player (phase 3).
+    #[allow(dead_code)]
+    Pick {
+        room_id: String,
+        slot: u8,
+    },
+    Transmit,
+    ConnectPhone,
+    Logout,
+}
+
+fn child(ui: &mut Ui, rect: Rect) -> Ui {
+    ui.new_child(UiBuilder::new().max_rect(rect))
+}
+
+pub fn show(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<ShellAction> {
+    let rail = Rect::from_min_size(rect.min, vec2(RAIL_WIDTH, rect.height()));
+    let sidebar = Rect::from_min_size(
+        pos2(rail.right(), rect.top()),
+        vec2(SIDEBAR_WIDTH, rect.height()),
+    );
+    let main = Rect::from_min_max(pos2(sidebar.right(), rect.top()), rect.max);
+
+    let mut action = None;
+    action = action.or(show_rail(&mut child(ui, rail), rail, model));
+    action = action.or(show_sidebar(&mut child(ui, sidebar), sidebar, model));
+    show_main(&mut child(ui, main), main, model);
+    action
+}
+
+// --- Server rail ---
+
+fn show_rail(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<ShellAction> {
+    ui.painter().rect_filled(rect, 0.0, theme::BG_RAIL);
+    let mut action = None;
+    egui::ScrollArea::vertical()
+        .id_salt("rail")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.add_space(12.0);
+            for (index, server) in model.servers.iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(8.0);
+                }
+                if rail_item(ui, rect, server, model.selected == Some(index)) {
+                    action = Some(ShellAction::SelectServer(server.guild_id.clone()));
+                }
+            }
+            ui.add_space(12.0);
+        });
+    action
+}
+
+fn rail_item(ui: &mut Ui, rail: Rect, server: &Server, selected: bool) -> bool {
+    let (row, _) = ui.allocate_exact_size(vec2(rail.width(), RAIL_FACE), Sense::hover());
+    let face = Rect::from_center_size(row.center(), vec2(RAIL_FACE, RAIL_FACE));
+    let response = ui
+        .interact(
+            face,
+            ui.scope_id().with(("rail", &server.guild_id)),
+            Sense::click(),
+        )
+        .on_hover_text(&server.name);
+    let lit = selected || response.hovered();
+
+    // Discord's selection pill on the left edge: half on hover, whole when selected.
+    let pill = if selected {
+        40.0
+    } else if response.hovered() {
+        20.0
+    } else {
+        0.0
+    };
+    if pill > 0.0 {
+        let bar = Rect::from_center_size(pos2(rail.left() + 2.0, face.center().y), vec2(4.0, pill));
+        ui.painter().rect_filled(
+            bar.translate(vec2(0.0, 0.0)),
+            CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 4,
+                se: 4,
+            },
+            theme::TEXT,
+        );
+    }
+
+    let radius = if lit { 16 } else { 24 };
+    if let Some(url) = &server.icon_url {
+        egui::Image::from_uri(url.clone())
+            .corner_radius(radius)
+            .fit_to_exact_size(face.size())
+            .paint_at(ui, face);
+    } else {
+        let fill = if lit { theme::BLURPLE } else { theme::BG_MAIN };
+        ui.painter()
+            .rect_filled(face, CornerRadius::same(radius), fill);
+        ui.painter().text(
+            face.center(),
+            Align2::CENTER_CENTER,
+            initials(&server.name),
+            theme::font(15.0, Weight::Semibold),
+            theme::TEXT,
+        );
+    }
+    if server.is_live() {
+        let dot = pos2(face.right() + 2.0 - 7.0, face.bottom() + 2.0 - 7.0);
+        ui.painter().circle_filled(dot, 7.0 + 3.0, theme::BG_RAIL);
+        ui.painter().circle_filled(dot, 7.0, theme::RED);
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
+}
+
+// --- Sidebar ---
+
+fn show_sidebar(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<ShellAction> {
+    ui.painter().rect_filled(rect, 0.0, theme::BG_SIDEBAR);
+    let server = model.selected.and_then(|index| model.servers.get(index));
+
+    let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_HEIGHT));
+    paint_text(
+        ui,
+        pos2(head.left() + 16.0, head.center().y),
+        Align2::LEFT_CENTER,
+        server.map_or(APP_NAME, |server| server.name.as_str()),
+        theme::font(15.0, Weight::Bold),
+        theme::TEXT,
+        head.width() - 32.0,
+    );
+
+    let panel = Rect::from_min_max(
+        pos2(rect.left(), rect.bottom() - USER_PANEL_HEIGHT),
+        rect.max,
+    );
+    let list = Rect::from_min_max(
+        pos2(rect.left(), head.bottom()),
+        pos2(rect.right(), panel.top()),
+    );
+    let mut action = show_channels(&mut child(ui, list), list, server, model);
+    action = action.or(show_user_panel(&mut child(ui, panel), panel, model));
+    paint_header_shadow(ui, head);
+    action
+}
+
+fn show_channels(
+    ui: &mut Ui,
+    rect: Rect,
+    server: Option<&Server>,
+    model: &ShellModel<'_>,
+) -> Option<ShellAction> {
+    let mut action = None;
+    let inner = rect.shrink2(vec2(8.0, 0.0));
+    let mut ui = child(ui, inner);
+    egui::ScrollArea::vertical()
+        .id_salt("channels")
+        .show(&mut ui, |ui| {
+            ui.set_width(inner.width());
+            ui.add_space(8.0);
+            let Some(server) = server else {
+                ui.add_space(16.0);
+                let width = ui.available_width() - 16.0;
+                let top = ui.cursor().min;
+                let height = paint_hint(ui, pos2(top.x + 8.0, top.y), width);
+                ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                return;
+            };
+            ui.add_space(12.0);
+            let (category, _) = ui.allocate_exact_size(vec2(inner.width(), 15.0), Sense::hover());
+            paint_text(
+                ui,
+                pos2(category.left() + 8.0, category.center().y),
+                Align2::LEFT_CENTER,
+                "CANAIS DE VOZ",
+                theme::font(11.0, Weight::Bold),
+                theme::TEXT_DIM,
+                category.width() - 16.0,
+            );
+            ui.add_space(4.0);
+            for channel in &server.channels {
+                if let Some(picked) = channel_entry(ui, channel, model) {
+                    action = Some(picked);
+                }
+                ui.add_space(2.0);
+            }
+            ui.add_space(16.0);
+        });
+    action
+}
+
+/// `.desk-sidebar-hint`, left-aligned.
+fn paint_hint(ui: &Ui, top_left: egui::Pos2, width: f32) -> f32 {
+    let galley = ui.painter().layout(
+        "Nenhum canal com transmissão por aqui.".to_owned(),
+        theme::font(13.0, Weight::Regular),
+        theme::TEXT_DIM,
+        width,
+    );
+    let height = galley.size().y;
+    ui.painter().galley(top_left, galley, theme::TEXT_DIM);
+    height
+}
+
+fn channel_entry(ui: &mut Ui, channel: &Channel, model: &ShellModel<'_>) -> Option<ShellAction> {
+    let width = ui.available_width();
+    let (row, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+    let color = if channel.is_mine {
+        ui.painter()
+            .rect_filled(row, CornerRadius::same(4), theme::BG_ACTIVE);
+        theme::TEXT
+    } else {
+        theme::TEXT_DIM
+    };
+    let icon = Rect::from_center_size(
+        pos2(row.left() + 8.0 + 9.0, row.center().y),
+        vec2(18.0, 18.0),
+    );
+    paint_icon(ui, Icon::Speaker, icon, color);
+
+    let mut name_right = row.right() - 8.0;
+    if channel.is_mine {
+        let galley = ui.painter().layout_no_wrap(
+            "VOCÊ".to_owned(),
+            theme::font(10.0, Weight::Bold),
+            Color32::from_rgb(0x57, 0xd3, 0x8c),
+        );
+        let pill = Rect::from_min_size(
+            pos2(
+                name_right - galley.size().x - 12.0,
+                row.center().y - galley.size().y / 2.0 - 1.0,
+            ),
+            galley.size() + vec2(12.0, 2.0),
+        );
+        ui.painter().rect_filled(
+            pill,
+            CornerRadius::same(8),
+            Color32::from_rgba_unmultiplied(35, 165, 90, 46),
+        );
+        ui.painter()
+            .galley(pill.min + vec2(6.0, 1.0), galley, Color32::WHITE);
+        ui.interact(
+            pill,
+            ui.scope_id().with(("here", &channel.channel_id)),
+            Sense::hover(),
+        )
+        .on_hover_text("Você está neste canal");
+        name_right = pill.left() - 6.0;
+    }
+    paint_text(
+        ui,
+        pos2(icon.right() + 6.0, row.center().y),
+        Align2::LEFT_CENTER,
+        &channel.name,
+        theme::font(14.0, Weight::Regular),
+        color,
+        name_right - icon.right() - 6.0,
+    );
+
+    let mut action = None;
+    for presenter in &channel.presenters {
+        ui.add_space(2.0);
+        let is_self = presenter.user_id.as_deref() == Some(model.user.id.as_str());
+        let is_watching = model.watching == Some((channel.channel_id.as_str(), presenter.slot));
+        let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+        let tip = if is_self {
+            "Ver sua live (enquanto estiver aberta, ela usa sua internet)".to_owned()
+        } else {
+            format!("Assistir {}", presenter.name)
+        };
+        let response = response.on_hover_text(tip);
+        let (fill, text) = if is_watching {
+            (theme::BLURPLE_SOFT, theme::TEXT)
+        } else if response.hovered() {
+            (theme::BG_HOVER, theme::TEXT)
+        } else {
+            (Color32::TRANSPARENT, theme::TEXT_MUTED)
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+        let avatar = Rect::from_center_size(
+            pos2(rect.left() + 32.0 + 11.0, rect.center().y),
+            vec2(22.0, 22.0),
+        );
+        let seed = presenter.user_id.as_deref().unwrap_or(&presenter.name);
+        paint_avatar(ui, avatar, &presenter.name, None, seed);
+        let badge = paint_live_badge(
+            ui,
+            pos2(rect.right() - 8.0, rect.center().y),
+            10.0,
+            vec2(6.0, 2.0),
+        );
+        let name = if is_self {
+            format!("{} (você)", presenter.name)
+        } else {
+            presenter.name.clone()
+        };
+        paint_text(
+            ui,
+            pos2(avatar.right() + 8.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            &name,
+            theme::font(14.0, Weight::Regular),
+            text,
+            rect.right() - 8.0 - badge - 8.0 - avatar.right() - 8.0,
+        );
+        if response.clicked() {
+            action = Some(ShellAction::Pick {
+                room_id: channel.channel_id.clone(),
+                slot: presenter.slot,
+            });
+        }
+    }
+    action
+}
+
+fn voice_label(voice: &VoiceState) -> String {
+    match voice {
+        VoiceState::InChannel(location) => format!(
+            "Em 🔊 {}",
+            location.channel_name.as_deref().unwrap_or("canal de voz")
+        ),
+        VoiceState::NotInVoice => "Fora de canal de voz".to_owned(),
+        VoiceState::Unknown => "Procurando seu canal…".to_owned(),
+    }
+}
+
+fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, label: &str) -> bool {
+    let response = ui
+        .interact(rect, ui.scope_id().with(label), Sense::click())
+        .on_hover_text(label);
+    let color = if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(4), theme::BG_ACTIVE);
+        theme::TEXT
+    } else {
+        theme::TEXT_MUTED
+    };
+    paint_icon(
+        ui,
+        icon,
+        Rect::from_center_size(rect.center(), vec2(20.0, 20.0)),
+        color,
+    );
+    response.clicked()
+}
+
+fn show_user_panel(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<ShellAction> {
+    ui.painter().rect_filled(rect, 0.0, theme::BG_PANEL);
+    let inner = rect.shrink(8.0);
+    let user = model.user;
+    let name = user.display_name();
+    let in_voice = model.transmit.is_some();
+
+    let row = Rect::from_min_size(inner.min, vec2(inner.width(), 32.0));
+    let avatar = Rect::from_min_size(row.min, vec2(32.0, 32.0));
+    paint_avatar(ui, avatar, name, user.avatar_url.as_deref(), &user.id);
+    let dot = avatar.right_bottom() + vec2(2.0 - 5.0, 2.0 - 5.0);
+    ui.painter().circle_filled(dot, 5.0 + 3.0, theme::BG_PANEL);
+    ui.painter().circle_filled(
+        dot,
+        5.0,
+        if in_voice {
+            theme::GREEN
+        } else {
+            theme::TEXT_DIM
+        },
+    );
+
+    let mut action = None;
+    let logout = Rect::from_min_size(pos2(row.right() - 32.0, row.top()), vec2(32.0, 32.0));
+    let phone = logout.translate(vec2(-32.0 - 8.0, 0.0));
+    if icon_button(ui, phone, Icon::Phone, "Conectar celular") {
+        action = Some(ShellAction::ConnectPhone);
+    }
+    if icon_button(ui, logout, Icon::Logout, "Sair da conta") {
+        action = Some(ShellAction::Logout);
+    }
+
+    let text_left = avatar.right() + 8.0;
+    let text_width = phone.left() - 8.0 - text_left;
+    paint_text(
+        ui,
+        pos2(text_left, row.top() + 1.0),
+        Align2::LEFT_TOP,
+        name,
+        theme::font(14.0, Weight::Bold),
+        theme::TEXT,
+        text_width,
+    );
+    let status = match model.transmit {
+        Some(place) => format!("Em 🔊 {}", place.name),
+        None => voice_label(model.voice),
+    };
+    paint_text(
+        ui,
+        pos2(text_left, row.bottom() - 1.0),
+        Align2::LEFT_BOTTOM,
+        &status,
+        theme::font(12.0, Weight::Regular),
+        theme::TEXT_DIM,
+        text_width,
+    );
+
+    let transmit = Rect::from_min_size(
+        pos2(inner.left(), row.bottom() + 8.0),
+        vec2(inner.width(), 36.0),
+    );
+    let tip = if in_voice {
+        "Transmitir"
+    } else {
+        "Entre em uma sala ou canal de voz para transmitir"
+    };
+    let response = ui
+        .interact(transmit, ui.scope_id().with("transmit"), Sense::click())
+        .on_hover_text(tip);
+    let (fill, color) = match (in_voice, response.hovered()) {
+        (false, _) => (theme::BG_RAISED, theme::TEXT_DIM),
+        (true, true) => (theme::BLURPLE_HOVER, Color32::WHITE),
+        (true, false) => (theme::BLURPLE, Color32::WHITE),
+    };
+    ui.painter()
+        .rect_filled(transmit, CornerRadius::same(4), fill);
+    let label = ui.painter().layout_no_wrap(
+        "Transmitir".to_owned(),
+        theme::font(14.0, Weight::Semibold),
+        color,
+    );
+    let content = 20.0 + 8.0 + label.size().x;
+    let left = transmit.center().x - content / 2.0;
+    paint_icon(
+        ui,
+        Icon::Screen,
+        Rect::from_center_size(pos2(left + 10.0, transmit.center().y), vec2(20.0, 20.0)),
+        color,
+    );
+    ui.painter().galley(
+        pos2(left + 28.0, transmit.center().y - label.size().y / 2.0),
+        label,
+        color,
+    );
+    if in_voice && response.clicked() {
+        action = Some(ShellAction::Transmit);
+    }
+    action
+}
+
+// --- Main area ---
+
+fn show_main(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) {
+    ui.painter().rect_filled(rect, 0.0, theme::BG_MAIN);
+    let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_HEIGHT));
+    match model.place {
+        None => {
+            ui.painter().text(
+                pos2(head.left() + 16.0, head.center().y),
+                Align2::LEFT_CENTER,
+                APP_NAME,
+                theme::font(15.0, Weight::Bold),
+                theme::TEXT,
+            );
+        }
+        Some(place) => {
+            let icon = if place.kind == PlaceKind::Lobby {
+                Icon::Screen
+            } else {
+                Icon::Speaker
+            };
+            let glyph = Rect::from_center_size(
+                pos2(head.left() + 16.0 + 11.0, head.center().y),
+                vec2(22.0, 22.0),
+            );
+            paint_icon(ui, icon, glyph, theme::TEXT_DIM);
+            paint_text(
+                ui,
+                pos2(glyph.right() + 8.0, head.center().y),
+                Align2::LEFT_CENTER,
+                &place.name,
+                theme::font(15.0, Weight::Bold),
+                theme::TEXT,
+                head.right() - 16.0 - glyph.right() - 8.0,
+            );
+        }
+    }
+    paint_header_shadow(ui, head);
+
+    let stage = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
+    if let Some((title, text)) = overlay_text(model) {
+        empty_state(ui, stage, title, text);
+    }
+}
+
+/// What the stage says when there is no player to show (`renderOverlay`).
+fn overlay_text(model: &ShellModel<'_>) -> Option<(&'static str, &'static str)> {
+    match model.place {
+        Some(place) if place.kind == PlaceKind::Lobby && model.watching.is_none() => Some((
+            "Você não está em nenhuma call",
+            "Como admin, você pode abrir qualquer live ativa pela barra lateral.",
+        )),
+        Some(_) => None,
+        None => match model.voice {
+            VoiceState::NotInVoice => Some((
+                "Você não está em um canal de voz",
+                "Entre em uma sala de voz aqui ou em um canal de voz de um servidor onde o bot está para ver e transmitir lives.",
+            )),
+            VoiceState::Unknown => Some((
+                "Procurando seu canal de voz…",
+                "Isso leva só alguns segundos.",
+            )),
+            VoiceState::InChannel(_) => None,
+        },
+    }
+}
+
+/// `.desk-empty`: the big speaker, a title and a line of help, centred.
+fn empty_state(ui: &Ui, stage: Rect, title: &str, text: &str) {
+    const WIDTH: f32 = 360.0;
+    let width = WIDTH.min(stage.width() - 32.0);
+    let text_galley_height = {
+        let galley = ui.painter().layout(
+            text.to_owned(),
+            theme::font(14.0, Weight::Regular),
+            theme::TEXT_MUTED,
+            width,
+        );
+        galley.size().y * 1.45 / 1.3
+    };
+    let total = 88.0 + 20.0 + 24.0 + 8.0 + text_galley_height;
+    let top = stage.center().y - total / 2.0;
+
+    let art = Rect::from_center_size(pos2(stage.center().x, top + 44.0), vec2(88.0, 88.0));
+    ui.painter()
+        .rect_filled(art, CornerRadius::same(28), theme::BG_SIDEBAR);
+    paint_icon(
+        ui,
+        Icon::Speaker,
+        Rect::from_center_size(art.center(), vec2(40.0, 40.0)),
+        theme::TEXT_DIM,
+    );
+
+    let title_top = art.bottom() + 20.0;
+    ui.painter().text(
+        pos2(stage.center().x, title_top),
+        Align2::CENTER_TOP,
+        title,
+        theme::font(18.0, Weight::Bold),
+        theme::TEXT,
+    );
+    paint_paragraph(
+        ui,
+        pos2(stage.center().x, title_top + 24.0 + 8.0),
+        text,
+        theme::font(14.0, Weight::Regular),
+        theme::TEXT_MUTED,
+        width,
+        20.0,
+    );
+}

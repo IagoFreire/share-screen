@@ -7,7 +7,9 @@ edition = "2024"
 anyhow = "1.0.105"
 base64 = "0.23.1"
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
+egui_extras = { version = "0.38", features = ["image", "svg", "http"] }
 futures-util = "0.3.34"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 open = "5.4.5"
 rand = "0.10.5"
 reqwest = { version = "0.13.5", features = ["json", "query"] }

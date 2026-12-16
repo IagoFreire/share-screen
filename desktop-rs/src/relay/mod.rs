@@ -1,0 +1,68 @@
+//! The relay's /ws protocol (shared/src/protocol.ts): rooms, broadcasts, frames.
+
+pub mod frame;
+pub mod room;
+pub mod voice;
+
+use serde::Deserialize;
+
+/// Where the user sits in Discord (`VoiceLocation`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceLocation {
+    pub guild_id: String,
+    pub guild_name: Option<String>,
+    pub guild_icon_url: Option<String>,
+    pub channel_id: String,
+    pub channel_name: Option<String>,
+}
+
+/// One live anywhere the relay lets this user see (`ActiveBroadcast`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveBroadcast {
+    /// A voice channel id, or a desktop voice room's live room ("voice:…").
+    pub room_id: String,
+    pub guild_id: Option<String>,
+    pub guild_name: Option<String>,
+    pub channel_name: Option<String>,
+    pub slot: u8,
+    pub presenter_id: Option<String>,
+    pub presenter_name: Option<String>,
+    #[serde(default)]
+    pub viewer_count: u32,
+}
+
+/// `VOICE_LIVE_ROOM_PREFIX` (shared/src/voice.ts): a desktop voice room's lives.
+const VOICE_LIVE_ROOM_PREFIX: &str = "voice:";
+
+/// Where an admin's player waits while they are in no call (`ADMIN_LOBBY_ROOM_ID`).
+pub const ADMIN_LOBBY_ROOM_ID: &str = "lobby:admins";
+
+/// The desktop voice room a live room belongs to, if it is one (`voiceRoomIdOfLive`).
+pub fn voice_room_id_of_live(room_id: &str) -> Option<&str> {
+    room_id
+        .strip_prefix(VOICE_LIVE_ROOM_PREFIX)
+        .filter(|id| !id.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_voice_room_lives_from_discord_channels() {
+        assert_eq!(voice_room_id_of_live("voice:abc"), Some("abc"));
+        assert_eq!(voice_room_id_of_live("voice:"), None);
+        assert_eq!(voice_room_id_of_live("123456"), None);
+    }
+
+    #[test]
+    fn reads_an_active_broadcast_from_the_relay() {
+        let raw = r#"{"roomId":"1","guildId":"2","guildName":"G","channelName":"C",
+            "slot":0,"presenterId":"9","presenterName":"Ana","viewerCount":3}"#;
+        let broadcast: ActiveBroadcast = serde_json::from_str(raw).unwrap();
+        assert_eq!(broadcast.presenter_name.as_deref(), Some("Ana"));
+        assert_eq!(broadcast.viewer_count, 3);
+    }
+}
