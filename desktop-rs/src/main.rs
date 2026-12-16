@@ -1,0 +1,41 @@
+//! Janja, the PC app, in pure Rust. See PLAN.md for what is here and what comes next.
+
+// A windowed app: no console window behind it in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod auth;
+mod lol;
+mod paths;
+mod server;
+mod ui;
+
+use eframe::egui;
+
+const WINDOW_SIZE: [f32; 2] = [1100.0, 720.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 480.0];
+
+fn main() -> anyhow::Result<()> {
+    let paths = paths::Paths::from_env()?;
+    // Network work (relay, League client, login) runs here; the window runs on the main thread.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let handle = runtime.handle().clone();
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Janja")
+            .with_inner_size(WINDOW_SIZE)
+            .with_min_inner_size(MIN_WINDOW_SIZE),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Janja",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::JanjaApp::new(cc, handle, paths)))),
+    )
+    .map_err(|error| anyhow::anyhow!("the window failed: {error}"))?;
+
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    Ok(())
+}

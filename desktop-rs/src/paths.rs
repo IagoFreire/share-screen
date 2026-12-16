@@ -1,0 +1,31 @@
+//! Where the app keeps its files: its own folder, apart from the Electron app's, so both
+//! can be installed side by side while this one catches up.
+
+use std::path::PathBuf;
+
+const DATA_FOLDER: &str = "Janja-rs";
+
+#[derive(Debug, Clone)]
+pub struct Paths {
+    /// The login, sealed with DPAPI.
+    pub session: PathBuf,
+    /// `{"autoAccept": bool}`.
+    pub lol_settings: PathBuf,
+    /// The last account's match history, for the phone while the League client is closed.
+    pub lol_history: PathBuf,
+}
+
+impl Paths {
+    /// Under %APPDATA% (the roaming profile, like Electron's userData).
+    pub fn from_env() -> anyhow::Result<Self> {
+        let app_data =
+            std::env::var_os("APPDATA").ok_or_else(|| anyhow::anyhow!("APPDATA is not set"))?;
+        let folder = PathBuf::from(app_data).join(DATA_FOLDER);
+        std::fs::create_dir_all(&folder)?;
+        Ok(Self {
+            session: folder.join("session.bin"),
+            lol_settings: folder.join("lol.json"),
+            lol_history: folder.join("lol-history.json"),
+        })
+    }
+}
