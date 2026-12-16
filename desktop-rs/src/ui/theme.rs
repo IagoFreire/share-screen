@@ -47,6 +47,19 @@ pub fn font(size: f32, weight: Weight) -> FontId {
     FontId::new(size, family)
 }
 
+/// Tried in order after Segoe UI for glyphs it does not have.
+const WINDOWS_FALLBACK_FONTS: &[&str] = &[
+    "seguisym.ttf",
+    "seguiemj.ttf",
+    "seguihis.ttf",
+    "l_10646.ttf",
+    "micross.ttf",
+    "Nirmala.ttc",
+    "malgun.ttf",
+    "YuGothR.ttc",
+    "msyh.ttc",
+];
+
 /// Windows' own fonts, as `--desk-font` asks; egui's bundled ones stay as fallbacks
 /// (emoji included), and stand in alone if a file is missing.
 fn system_font(file: &str) -> Option<FontData> {
@@ -57,11 +70,22 @@ fn system_font(file: &str) -> Option<FontData> {
 
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    let fallbacks = fonts
-        .families
-        .get(&FontFamily::Proportional)
-        .cloned()
-        .unwrap_or_default();
+    // Names on Discord are full of symbols, emoji and other scripts that Segoe UI lacks;
+    // Chromium reaches for these same Windows fonts before giving up on a glyph.
+    let mut fallbacks = Vec::new();
+    for file in WINDOWS_FALLBACK_FONTS {
+        if let Some(data) = system_font(file) {
+            fonts.font_data.insert((*file).to_owned(), Arc::new(data));
+            fallbacks.push((*file).to_owned());
+        }
+    }
+    fallbacks.extend(
+        fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default(),
+    );
     let faces = [
         ("segoe-regular", "segoeui.ttf", FontFamily::Proportional),
         (
