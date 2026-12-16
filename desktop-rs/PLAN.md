@@ -39,7 +39,11 @@ isso torna a parte de vídeo viável em Rust.
    canais, painel do usuário, cabeçalho e avisos), seu canal de voz do Discord (a cada 15 s e
    ao voltar para a janela), a sala do relay onde você está (ou o lobby, se for admin) e as
    lives ativas. O aviso de que alguém abriu sua live vai junto com a fase 4.
-3. **Assistir** — player de live: protocolo, H.264, Opus, saída de som, tela cheia.
+3. **Assistir** — player de live: protocolo, H.264 (decodificador do Windows), Opus, saída de
+   som, telas de espera, "Carregando a live…", barra de controles (Atualizar, vídeo, volume
+   até 200%, tela cheia) e "Sair da live".
+   - **3b** — o que só admin vê no player: ocultar, alerta, encerrar live, ganho, som de app,
+     menu de qualidade, lista de espectadores e estatísticas.
 4. **Transmitir** — escolher tela ou janela, capturar, codificar, som do sistema ou de um app.
 5. **Voz** — as salas de voz do app (lista, entrar, lives delas), entrar no canal, microfone, sensibilidade, volume por pessoa, dispositivos.
 6. **Acabamento** — bandeja, uma instância só, links `janja://`, notificações, atualização

@@ -33,6 +33,28 @@ pub struct ActiveBroadcast {
     pub viewer_count: u32,
 }
 
+/// How a broadcast's sound is encoded (`AudioParams`).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioParams {
+    pub sample_rate: u32,
+    pub channels: u8,
+}
+
+/// One broadcast in the room being watched (`StreamInfo`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamInfo {
+    pub slot: u8,
+    pub presenter_id: Option<String>,
+    pub audio: Option<AudioParams>,
+    /// Nobody but the presenter watches, so it sends nothing until someone picks it.
+    #[serde(default)]
+    pub paused: bool,
+    /// An admin's extra loudness for everyone (1 = as sent).
+    pub gain: Option<f32>,
+}
+
 /// `VOICE_LIVE_ROOM_PREFIX` (shared/src/voice.ts): a desktop voice room's lives.
 const VOICE_LIVE_ROOM_PREFIX: &str = "voice:";
 

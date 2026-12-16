@@ -31,12 +31,12 @@ pub struct ShellModel<'a> {
     pub transmit: Option<&'a LivePlace>,
     /// The broadcast on screen: (room, slot).
     pub watching: Option<(&'a str, u8)>,
+    /// Who is on screen, for the header ("assistindo …").
+    pub watched_name: Option<&'a str>,
 }
 
 pub enum ShellAction {
     SelectServer(Option<String>),
-    /// Read by the player (phase 3).
-    #[allow(dead_code)]
     Pick {
         room_id: String,
         slot: u8,
@@ -44,13 +44,21 @@ pub enum ShellAction {
     Transmit,
     ConnectPhone,
     Logout,
+    /// "Sair da live".
+    Leave,
+}
+
+pub struct ShellOutput {
+    pub action: Option<ShellAction>,
+    /// Where the player goes, when the stage shows it.
+    pub player: Option<Rect>,
 }
 
 fn child(ui: &mut Ui, rect: Rect) -> Ui {
     ui.new_child(UiBuilder::new().max_rect(rect))
 }
 
-pub fn show(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<ShellAction> {
+pub fn show(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> ShellOutput {
     let rail = Rect::from_min_size(rect.min, vec2(RAIL_WIDTH, rect.height()));
     let sidebar = Rect::from_min_size(
         pos2(rail.right(), rect.top()),
@@ -61,8 +69,11 @@ pub fn show(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<ShellActi
     let mut action = None;
     action = action.or(show_rail(&mut child(ui, rail), rail, model));
     action = action.or(show_sidebar(&mut child(ui, sidebar), sidebar, model));
-    show_main(&mut child(ui, main), main, model);
-    action
+    let (leave, player) = show_main(&mut child(ui, main), main, model);
+    ShellOutput {
+        action: action.or(leave),
+        player,
+    }
 }
 
 // --- Server rail ---
@@ -484,9 +495,17 @@ fn show_user_panel(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<Sh
 
 // --- Main area ---
 
-fn show_main(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) {
+/// `.desk-stage`'s padding around the player.
+const STAGE_PADDING: f32 = 16.0;
+
+fn show_main(
+    ui: &mut Ui,
+    rect: Rect,
+    model: &ShellModel<'_>,
+) -> (Option<ShellAction>, Option<Rect>) {
     ui.painter().rect_filled(rect, 0.0, theme::BG_MAIN);
     let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_HEIGHT));
+    let mut leave = None;
     match model.place {
         None => {
             ui.painter().text(
@@ -508,15 +527,28 @@ fn show_main(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) {
                 vec2(22.0, 22.0),
             );
             paint_icon(ui, icon, glyph, theme::TEXT_DIM);
-            paint_text(
+            let right = match model.watched_name {
+                Some(name) => {
+                    let (clicked, left_edge) = watching_parts(ui, head, name);
+                    if clicked {
+                        leave = Some(ShellAction::Leave);
+                    }
+                    left_edge
+                }
+                None => head.right() - 16.0,
+            };
+            let title = paint_text(
                 ui,
                 pos2(glyph.right() + 8.0, head.center().y),
                 Align2::LEFT_CENTER,
                 &place.name,
                 theme::font(15.0, Weight::Bold),
                 theme::TEXT,
-                head.right() - 16.0 - glyph.right() - 8.0,
+                right - glyph.right() - 8.0,
             );
+            if let Some(name) = model.watched_name {
+                watching_label(ui, head, title.right(), right, name);
+            }
         }
     }
     paint_header_shadow(ui, head);
@@ -524,7 +556,86 @@ fn show_main(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) {
     let stage = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
     if let Some((title, text)) = overlay_text(model) {
         empty_state(ui, stage, title, text);
+        return (leave, None);
     }
+    let player = model.place.map(|_| stage.shrink(STAGE_PADDING));
+    (leave, player)
+}
+
+/// The header's right end while watching: the AO VIVO badge and "Sair da live".
+/// Returns whether that was clicked, and where the parts begin.
+fn watching_parts(ui: &mut Ui, head: Rect, _name: &str) -> (bool, f32) {
+    const HEIGHT: f32 = 28.0;
+    let label = ui.painter().layout_no_wrap(
+        "Sair da live".to_owned(),
+        theme::font(13.0, Weight::Semibold),
+        theme::TEXT,
+    );
+    let width = 10.0 + 16.0 + 6.0 + label.size().x + 10.0;
+    let button = Rect::from_min_size(
+        pos2(head.right() - 16.0 - width, head.center().y - HEIGHT / 2.0),
+        vec2(width, HEIGHT),
+    );
+    let response = ui
+        .interact(button, ui.scope_id().with("leave-live"), Sense::click())
+        .on_hover_text("Parar de assistir esta live")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let fill = if response.is_pointer_button_down_on() {
+        theme::RED_ACTIVE
+    } else if response.hovered() {
+        theme::RED
+    } else {
+        theme::BG_RAISED
+    };
+    ui.painter()
+        .rect_filled(button, CornerRadius::same(4), fill);
+    paint_icon(
+        ui,
+        Icon::Leave,
+        Rect::from_min_size(
+            pos2(button.left() + 10.0, button.center().y - 8.0),
+            vec2(16.0, 16.0),
+        ),
+        theme::TEXT,
+    );
+    ui.painter().galley(
+        pos2(
+            button.left() + 32.0,
+            button.center().y - label.size().y / 2.0,
+        ),
+        label,
+        theme::TEXT,
+    );
+    // `.desk-main-live`: as tall as the button beside it.
+    let badge_width = paint_live_badge(
+        ui,
+        pos2(button.left() - 8.0, head.center().y),
+        12.0,
+        vec2(10.0, 7.0),
+    );
+    (response.clicked(), button.left() - 8.0 - badge_width - 8.0)
+}
+
+/// The divider and "assistindo …" after the place's name.
+fn watching_label(ui: &Ui, head: Rect, after: f32, before: f32, name: &str) {
+    let divider_x = after + 8.0 + 4.0;
+    if divider_x + 16.0 > before {
+        return;
+    }
+    ui.painter().rect_filled(
+        Rect::from_center_size(pos2(divider_x, head.center().y), vec2(1.0, 22.0)),
+        0.0,
+        theme::BG_ACTIVE,
+    );
+    paint_text(
+        ui,
+        pos2(divider_x + 4.0 + 8.0, head.center().y),
+        Align2::LEFT_CENTER,
+        &format!("assistindo {name}"),
+        theme::font(14.0, Weight::Regular),
+        theme::TEXT_MUTED,
+        before - divider_x - 12.0,
+    );
 }
 
 /// What the stage says when there is no player to show (`renderOverlay`).

@@ -18,6 +18,8 @@ pub const BLURPLE_HOVER: Color32 = Color32::from_rgb(0x47, 0x52, 0xc4);
 pub const BLURPLE_SOFT: Color32 = Color32::from_rgba_premultiplied(14, 16, 39, 41);
 pub const GREEN: Color32 = Color32::from_rgb(0x23, 0xa5, 0x5a);
 pub const RED: Color32 = Color32::from_rgb(0xf2, 0x3f, 0x43);
+/// `--desk-red-hover`, pressed.
+pub const RED_ACTIVE: Color32 = Color32::from_rgb(0xda, 0x37, 0x3c);
 pub const TEXT: Color32 = Color32::from_rgb(0xf2, 0xf3, 0xf5);
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(0xb5, 0xba, 0xc1);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(0x80, 0x84, 0x8e);

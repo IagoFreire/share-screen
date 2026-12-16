@@ -4,6 +4,7 @@
 mod chrome;
 mod login;
 mod shell;
+mod stage;
 mod theme;
 mod widgets;
 
@@ -19,13 +20,15 @@ use crate::auth::store::SessionStore;
 use crate::lol::bridge::{self, BridgeConfig, BridgeHandle, Control};
 use crate::paths::Paths;
 use crate::place::{self, LivePlace, PlaceKind};
+use crate::player::{MediaRouter, Player};
 use crate::relay::ActiveBroadcast;
-use crate::relay::room::{self, RoomConnection, RoomEvent, RoomTarget};
+use crate::relay::room::{self, Endpoints, RoomConnection, RoomEvent, RoomTarget};
 use crate::relay::voice::{self, VoiceEvent, VoicePoller, VoiceState};
 use crate::server::{Server, origin_candidates};
 use crate::sidebar;
 use login::{LoginAction, LoginForm};
 use shell::{ShellAction, ShellModel};
+use stage::StageAction;
 
 enum Event {
     ServerReady(Server),
@@ -59,6 +62,9 @@ struct Session {
     poller: Option<VoicePoller>,
     place: Option<LivePlace>,
     room: Option<RoomConnection>,
+    player: Option<Player>,
+    /// The room the player is in: the place's, or another an admin opened a live in.
+    player_room: Option<String>,
     generation: u64,
     /// `None` until the relay says; the lobby is tried only while it could be `true`.
     is_admin: Option<bool>,
@@ -75,6 +81,8 @@ impl Session {
             poller: None,
             place: None,
             room: None,
+            player: None,
+            player_room: None,
             generation: 0,
             is_admin: None,
             broadcasts: Vec::new(),
@@ -94,6 +102,8 @@ pub struct JanjaApp {
     bridge: Option<BridgeHandle>,
     session: Option<Session>,
     form: LoginForm,
+    /// The player fills the whole window.
+    fullscreen: bool,
     /// Waiting for the browser; sending on it (or dropping it) gives up.
     discord_cancel: Option<oneshot::Sender<()>>,
 }
@@ -124,6 +134,7 @@ impl JanjaApp {
             server: None,
             bridge: None,
             form: LoginForm::default(),
+            fullscreen: false,
             discord_cancel: None,
         }
     }
@@ -210,7 +221,9 @@ impl JanjaApp {
             session.place = next; // maybe renamed
             return;
         }
+        session.player = None;
         session.room = None;
+        session.player_room = None;
         session.broadcasts.clear();
         session.generation += 1;
         if let Some(place) = &next {
@@ -219,17 +232,30 @@ impl JanjaApp {
             }
             let generation = session.generation;
             let events = self.events.clone();
-            session.room = Some(room::connect(
+            let router = Arc::new(MediaRouter::default());
+            let media = Arc::clone(&router);
+            let connection = room::connect(
                 &self.runtime,
-                server.relay_socket_url(),
+                Endpoints {
+                    url: server.relay_socket_url(),
+                    user_id: session.login.user.id.clone(),
+                    token: session.login.session.clone(),
+                },
                 RoomTarget {
                     room_id: place.room_id.clone(),
                     guild_id: place.guild_id.clone(),
                 },
-                session.login.user.id.clone(),
-                session.login.session.clone(),
                 Arc::new(move |event| events.send(Event::Room { generation, event })),
+                Arc::new(move |frame| media.route(frame)),
+            );
+            session.player = Some(Player::new(
+                &self.events.ctx,
+                &session.login.user.id,
+                connection.control(),
+                router,
             ));
+            session.room = Some(connection);
+            session.player_room = Some(place.room_id.clone());
         }
         session.place = next;
     }
@@ -241,8 +267,11 @@ impl JanjaApp {
         if generation != session.generation {
             return;
         }
+        if let Some(player) = &mut session.player {
+            player.on_event(&event);
+        }
         match event {
-            RoomEvent::Joined { is_admin } => session.is_admin = Some(is_admin),
+            RoomEvent::Joined { is_admin, .. } => session.is_admin = Some(is_admin),
             RoomEvent::Broadcasts(broadcasts) => session.broadcasts = broadcasts,
             RoomEvent::Refused(message) => {
                 let in_lobby = session
@@ -257,7 +286,12 @@ impl JanjaApp {
                 }
             }
             RoomEvent::SessionInvalid => self.log_out(),
-            RoomEvent::Disconnected => {}
+            RoomEvent::RoomFull => eprintln!("The relay's room is full"),
+            RoomEvent::StreamsChanged(_)
+            | RoomEvent::ViewerCount(_)
+            | RoomEvent::ViewingPaused
+            | RoomEvent::ViewingResumed
+            | RoomEvent::Disconnected => {}
         }
     }
 
@@ -318,8 +352,48 @@ impl JanjaApp {
                 }
             }
             ShellAction::Logout => self.log_out(),
-            // Watching (phase 3), going live (phase 4) and "Conectar celular" (phase 6).
-            ShellAction::Pick { .. } | ShellAction::Transmit | ShellAction::ConnectPhone => {}
+            ShellAction::Pick { room_id, slot } => self.pick(&room_id, slot),
+            ShellAction::Leave => {
+                if let Some(player) = self.session.as_mut().and_then(|s| s.player.as_mut()) {
+                    player.leave();
+                }
+            }
+            // Going live (phase 4) and "Conectar celular" (phase 6).
+            ShellAction::Transmit | ShellAction::ConnectPhone => {}
+        }
+    }
+
+    /// A live picked in the sidebar (`pickBroadcast` → `openBroadcast`).
+    fn pick(&mut self, room_id: &str, slot: u8) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let Some(broadcast) = session
+            .broadcasts
+            .iter()
+            .find(|b| b.room_id == room_id && b.slot == slot)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(player) = &mut session.player else {
+            return;
+        };
+        if session.player_room.as_deref() == Some(room_id) {
+            player.pick(slot);
+        } else {
+            let own = broadcast.presenter_id.as_deref() == Some(session.login.user.id.as_str());
+            player.hop(&broadcast, own);
+            session.player_room = Some(broadcast.room_id.clone());
+        }
+    }
+
+    fn stage_action(&mut self, ctx: &egui::Context, action: StageAction) {
+        match action {
+            StageAction::ToggleFullscreen => {
+                self.fullscreen = !self.fullscreen;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
         }
     }
 
@@ -339,13 +413,27 @@ impl JanjaApp {
     }
 
     fn show_logged_in(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let Some(session) = &self.session else { return };
+        let Some(session) = &mut self.session else {
+            return;
+        };
         let servers = sidebar::build(session.voice.location(), &session.broadcasts);
         let wanted = session.selected_guild.as_ref();
         let selected = wanted
             .and_then(|guild| servers.iter().position(|server| &server.guild_id == guild))
             .or_else(|| (!servers.is_empty()).then_some(0));
         let transmit = place::transmit_place(&session.voice);
+        let watching = session.player.as_ref().and_then(|player| {
+            let slot = player.watch.current()?.slot;
+            Some((session.player_room.as_deref()?, slot))
+        });
+        let watched_name = watching.map(|(room_id, slot)| {
+            session
+                .broadcasts
+                .iter()
+                .find(|b| b.room_id == room_id && b.slot == slot)
+                .and_then(|b| b.presenter_name.as_deref())
+                .unwrap_or("Alguém")
+        });
         // The lobby shows only once the relay let the user in, so nobody else sees it flash.
         let shown_place = session
             .place
@@ -358,10 +446,33 @@ impl JanjaApp {
             voice: &session.voice,
             place: shown_place,
             transmit: transmit.as_ref(),
-            watching: None,
+            watching,
+            watched_name,
         };
-        if let Some(action) = shell::show(ui, rect, &model) {
+        let output = shell::show(ui, rect, &model);
+        let mut stage_action = None;
+        if let (Some(area), Some(player)) = (output.player, session.player.as_mut()) {
+            let mut stage_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            stage_action = stage::show(&mut stage_ui, area, player, false);
+        }
+        if let Some(action) = output.action {
             self.shell_action(action);
+        }
+        if let Some(action) = stage_action {
+            self.stage_action(ui.ctx(), action);
+        }
+    }
+
+    /// Tela cheia: only the player, over the whole window.
+    fn show_fullscreen(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let ctx = ui.ctx().clone();
+        let leave = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        let action = match self.session.as_mut().and_then(|s| s.player.as_mut()) {
+            Some(player) => stage::show(ui, rect, player, true),
+            None => Some(StageAction::ToggleFullscreen),
+        };
+        if let Some(action) = action.or(leave.then_some(StageAction::ToggleFullscreen)) {
+            self.stage_action(&ctx, action);
         }
     }
 }
@@ -379,6 +490,10 @@ impl eframe::App for JanjaApp {
         );
         let content = Rect::from_min_max(pos2(window.left(), bar.bottom()), window.max);
 
+        if self.fullscreen && self.session.is_some() {
+            self.show_fullscreen(ui, window);
+            return;
+        }
         if self.session.is_some() {
             self.show_logged_in(ui, content);
         } else {

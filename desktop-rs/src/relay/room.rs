@@ -1,6 +1,6 @@
-//! One relay room over /ws, as watchView.ts joins it: join, then ask for the active
-//! broadcasts every few seconds. It watches nothing yet (the player is phase 3), so the
-//! relay sends it no video or sound.
+//! One relay room over /ws, as watchView.ts joins it: join (watching nothing until the
+//! player picks), ask for the active broadcasts every few seconds, hand media frames to
+//! the player as they arrive, and send the player's control messages.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,15 +8,16 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::ActiveBroadcast;
-use super::frame::{decode_control, encode_control};
+use super::frame::{Frame, FrameType, decode, decode_control, encode_control};
+use super::{ActiveBroadcast, StreamInfo};
 
 /// How often the broadcast list is refreshed (`BROADCASTS_POLL_INTERVAL_MS`).
 const BROADCASTS_POLL: Duration = Duration::from_secs(5);
-const RECONNECT_DELAY: Duration = Duration::from_secs(3);
+const RECONNECT_DELAY: Duration = Duration::from_millis(1500);
 /// Control messages ride on the presenter slot.
 const CONTROL_SLOT: u8 = 0;
 
@@ -30,17 +31,56 @@ pub struct RoomTarget {
 pub enum RoomEvent {
     Joined {
         is_admin: bool,
+        viewer_count: u32,
+        streams: Vec<StreamInfo>,
     },
+    StreamsChanged(Vec<StreamInfo>),
+    ViewerCount(u32),
+    /// Another window of this user receives the live now.
+    ViewingPaused,
+    ViewingResumed,
     Broadcasts(Vec<ActiveBroadcast>),
+    RoomFull,
     /// The relay will not let this user in (not an admin, not in that channel…).
     Refused(String),
     SessionInvalid,
     Disconnected,
 }
 
+/// Where media frames go, straight from the network thread.
+pub type MediaSink = Arc<dyn Fn(&Frame<'_>) + Send + Sync>;
+pub type Notify = Arc<dyn Fn(RoomEvent) + Send + Sync>;
+
+enum Command {
+    Send(Value),
+    /// Join another room on the same socket (an admin opening a live elsewhere).
+    Hop(RoomTarget),
+}
+
+/// Sends control messages to the relay; cheap to clone, usable from any thread.
+#[derive(Clone)]
+pub struct ControlSender(UnboundedSender<Command>);
+
+impl ControlSender {
+    pub fn send(&self, message: Value) {
+        let _ = self.0.send(Command::Send(message));
+    }
+
+    pub fn hop(&self, target: RoomTarget) {
+        let _ = self.0.send(Command::Hop(target));
+    }
+}
+
 /// Closing the connection is dropping it.
 pub struct RoomConnection {
     task: JoinHandle<()>,
+    commands: UnboundedSender<Command>,
+}
+
+impl RoomConnection {
+    pub fn control(&self) -> ControlSender {
+        ControlSender(self.commands.clone())
+    }
 }
 
 impl Drop for RoomConnection {
@@ -49,39 +89,44 @@ impl Drop for RoomConnection {
     }
 }
 
-pub type Notify = Arc<dyn Fn(RoomEvent) + Send + Sync>;
+pub struct Endpoints {
+    pub url: String,
+    pub user_id: String,
+    pub token: String,
+}
 
 struct Session {
-    url: String,
+    endpoints: Endpoints,
     target: RoomTarget,
-    user_id: String,
-    token: String,
     notify: Notify,
+    media: MediaSink,
+    commands: UnboundedReceiver<Command>,
 }
 
 enum End {
-    /// The relay said no: trying again would only get the same answer.
+    /// The relay said no, or the connection was closed here: don't try again.
     Stop,
     Dropped,
 }
 
 pub fn connect(
     runtime: &Handle,
-    url: String,
+    endpoints: Endpoints,
     target: RoomTarget,
-    user_id: String,
-    token: String,
     notify: Notify,
+    media: MediaSink,
 ) -> RoomConnection {
+    let (commands, receiver) = unbounded_channel();
     let session = Session {
-        url,
+        endpoints,
         target,
-        user_id,
-        token,
         notify,
+        media,
+        commands: receiver,
     };
     RoomConnection {
         task: runtime.spawn(session.run()),
+        commands,
     }
 }
 
@@ -95,12 +140,23 @@ fn control(message: &Value) -> Message {
     Message::Binary(encode_control(CONTROL_SLOT, message, now_ms()).into())
 }
 
-/// What a control message from the relay means here; `None` for the ones phase 2 ignores.
+fn streams(value: &Value) -> Option<Vec<StreamInfo>> {
+    serde_json::from_value(value.clone()).ok()
+}
+
+/// What a control message from the relay means here; `None` for the ones not used yet.
 pub fn interpret(message: &Value) -> Option<RoomEvent> {
     match message["kind"].as_str()? {
         "joined" => Some(RoomEvent::Joined {
             is_admin: message["isAdmin"].as_bool().unwrap_or(false),
+            viewer_count: message["viewerCount"].as_u64().unwrap_or(0) as u32,
+            streams: streams(&message["streams"]).unwrap_or_default(),
         }),
+        "streams-changed" => Some(RoomEvent::StreamsChanged(streams(&message["streams"])?)),
+        "viewer-count" => Some(RoomEvent::ViewerCount(message["count"].as_u64()? as u32)),
+        "viewing-paused" => Some(RoomEvent::ViewingPaused),
+        "viewing-resumed" => Some(RoomEvent::ViewingResumed),
+        "room-full" => Some(RoomEvent::RoomFull),
         "active-broadcasts" => {
             let broadcasts = serde_json::from_value(message["broadcasts"].clone()).ok()?;
             Some(RoomEvent::Broadcasts(broadcasts))
@@ -114,9 +170,9 @@ pub fn interpret(message: &Value) -> Option<RoomEvent> {
 }
 
 impl Session {
-    async fn run(self) {
+    async fn run(mut self) {
         loop {
-            let end = match tokio_tungstenite::connect_async(self.url.as_str()).await {
+            let end = match tokio_tungstenite::connect_async(self.endpoints.url.as_str()).await {
                 Ok((socket, _)) => self.serve(socket).await,
                 Err(_) => End::Dropped,
             };
@@ -129,17 +185,19 @@ impl Session {
     }
 
     fn join_message(&self) -> Value {
+        // Never the relay's default pick: it could be the user's own live, which would
+        // cost them its download too. The player picks once joined (skipOwnBroadcast).
         json!({
             "kind": "join",
             "roomId": self.target.room_id,
-            "userId": self.user_id,
+            "userId": self.endpoints.user_id,
             "guildId": self.target.guild_id,
-            "session": self.token,
+            "session": self.endpoints.token,
             "watchNothing": true,
         })
     }
 
-    async fn serve<S>(&self, socket: tokio_tungstenite::WebSocketStream<S>) -> End
+    async fn serve<S>(&mut self, socket: tokio_tungstenite::WebSocketStream<S>) -> End
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
@@ -157,12 +215,33 @@ impl Session {
                         return End::Dropped;
                     }
                 }
+                command = self.commands.recv() => {
+                    let message = match command {
+                        Some(Command::Send(message)) => message,
+                        Some(Command::Hop(target)) => {
+                            self.target = target;
+                            joined = false;
+                            self.join_message()
+                        }
+                        None => return End::Stop,
+                    };
+                    if sink.send(control(&message)).await.is_err() {
+                        return End::Dropped;
+                    }
+                }
                 incoming = stream.next() => {
                     let bytes = match incoming {
                         Some(Ok(Message::Binary(bytes))) => bytes,
                         Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return End::Dropped,
                         Some(Ok(_)) => continue,
                     };
+                    let Some(frame) = decode(&bytes) else {
+                        continue;
+                    };
+                    if frame.kind != FrameType::Control {
+                        (self.media)(&frame);
+                        continue;
+                    }
                     let Some(event) = decode_control(&bytes).as_ref().and_then(interpret) else {
                         continue;
                     };
@@ -189,10 +268,19 @@ mod tests {
 
     #[test]
     fn understands_the_relays_answers() {
-        assert_eq!(
-            interpret(&json!({"kind": "joined", "isAdmin": true, "streams": []})),
-            Some(RoomEvent::Joined { is_admin: true })
-        );
+        let joined = interpret(&json!({"kind": "joined", "isAdmin": true, "viewerCount": 3,
+            "streams": [{"slot": 1, "presenterId": "9", "audio": {"sampleRate": 48000, "channels": 2}}]}));
+        let Some(RoomEvent::Joined {
+            is_admin: true,
+            viewer_count: 3,
+            streams,
+        }) = joined
+        else {
+            panic!("not joined: {joined:?}");
+        };
+        assert_eq!(streams[0].slot, 1);
+        assert_eq!(streams[0].audio.map(|audio| audio.channels), Some(2));
+        assert!(!streams[0].paused);
         assert_eq!(
             interpret(&json!({"kind": "error", "message": "x", "code": "invalid-session"})),
             Some(RoomEvent::SessionInvalid)
@@ -205,6 +293,10 @@ mod tests {
         );
         assert_eq!(
             interpret(&json!({"kind": "viewer-count", "count": 2})),
+            Some(RoomEvent::ViewerCount(2))
+        );
+        assert_eq!(
+            interpret(&json!({"kind": "layer-changed", "layer": 1})),
             None
         );
     }

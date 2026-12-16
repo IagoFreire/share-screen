@@ -7,6 +7,7 @@ mod auth;
 mod lol;
 mod paths;
 mod place;
+mod player;
 mod relay;
 mod server;
 mod sidebar;
