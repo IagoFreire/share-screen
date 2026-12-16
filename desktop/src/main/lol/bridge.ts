@@ -26,6 +26,8 @@ const RECONNECT_DELAY_MS = 5000;
 const HISTORY_EVERY_MS = 2 * 60 * 1000;
 /** ...and as soon as the client reaches one of these phases, when a game may just have ended. */
 const AFTER_GAME_PHASES = new Set(["EndOfGame", "Lobby", "None"]);
+/** When a read fails or the client doesn't know the account yet: wait this long, doubling each time. */
+const HISTORY_RETRY_FIRST_MS = 5000;
 
 /** A history's content, leaving out when it was read: unchanged games aren't sent again. */
 const historyKey = (history: LolMatchHistory | null) => JSON.stringify(history && { ...history, updatedAt: 0 });
@@ -61,6 +63,10 @@ export function createLolBridge(deps: LolBridgeDeps): LolBridge {
   let history: LolMatchHistory | null = null;
   const historyCache = new Map<string, LolMatch>();
   let historyReadAt = 0;
+  const historyFailures = new Map<string, number>();
+  /** No read before this time, after a failed or empty one. */
+  let historyRetryAt = 0;
+  let historyRetryDelay = HISTORY_RETRY_FIRST_MS;
   let historyBusy = false;
   let lastPhase = "";
   let lastHistorySent = "";
@@ -89,19 +95,28 @@ export function createLolBridge(deps: LolBridgeDeps): LolBridge {
     const enteredAfterGame = phase !== lastPhase && AFTER_GAME_PHASES.has(phase);
     lastPhase = phase;
     const due = historyReadAt === 0 || enteredAfterGame || Date.now() - historyReadAt > HISTORY_EVERY_MS;
-    if (!due || historyBusy) return;
+    if (!due || historyBusy || Date.now() < historyRetryAt) return;
     historyBusy = true;
-    void readMatchHistory(lcu, historyCache, Date.now())
+    const retryLater = () => {
+      historyRetryAt = Date.now() + historyRetryDelay;
+      historyRetryDelay = Math.min(historyRetryDelay * 2, HISTORY_EVERY_MS);
+    };
+    void readMatchHistory(lcu, historyCache, Date.now(), historyFailures)
       .then(async (next) => {
-        // Logging in to the client takes a moment: until it knows the account, ask again.
-        if (!next) return;
+        // Logging in to the client takes a moment: until it knows the account, ask again later.
+        if (!next) return retryLater();
         historyReadAt = Date.now();
+        historyRetryAt = 0;
+        historyRetryDelay = HISTORY_RETRY_FIRST_MS;
         const changed = historyKey(next) !== historyKey(history);
         history = next;
         if (changed) await writeFile(deps.historyPath, JSON.stringify(next));
         publishHistory();
       })
-      .catch((error: unknown) => console.warn("Reading the LoL match history failed:", error))
+      .catch((error: unknown) => {
+        console.warn("Reading the LoL match history failed:", error);
+        retryLater();
+      })
       .finally(() => (historyBusy = false));
   }
 
@@ -121,6 +136,8 @@ export function createLolBridge(deps: LolBridgeDeps): LolBridge {
       // Read the history again as soon as the client is back (maybe with another account).
       historyReadAt = 0;
       lastPhase = "";
+      historyRetryAt = 0;
+      historyRetryDelay = HISTORY_RETRY_FIRST_MS;
       state = closedState(autoAccept);
     }
     publish();

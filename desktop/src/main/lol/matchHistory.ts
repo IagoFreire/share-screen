@@ -8,6 +8,8 @@ import type { LcuRequest } from "./lcu";
  */
 
 export const HISTORY_SIZE = 20;
+/** A game whose own page keeps failing is kept as the list describes it after this many tries. */
+export const FULL_READ_ATTEMPTS = 3;
 
 type Raw = Record<string, unknown>;
 
@@ -96,6 +98,8 @@ export async function readMatchHistory(
   /** Games already read in full, by `${puuid}:${gameId}` (the same game differs per player). */
   cache: Map<string, LolMatch>,
   now: number,
+  /** Failed reads of a game's own page, by the same key as `cache`. */
+  failures: Map<string, number> = new Map(),
 ): Promise<LolMatchHistory | null> {
   const [summoner, locale] = await Promise.all([
     get(request, "/lol-summoner/v1/current-summoner"),
@@ -123,8 +127,15 @@ export async function readMatchHistory(
     const full = mapGame(await get(request, `/lol-match-history/v1/games/${gameId}`), puuid);
     const match = full ?? mapGame(game, puuid);
     if (!match) continue;
-    // Only a game read in full is final; one from the list alone is retried next time.
-    if (full) cache.set(key, full);
+    // A game read in full is final; one from the list alone is retried a few times, then kept.
+    if (full) {
+      cache.set(key, full);
+      failures.delete(key);
+    } else {
+      const failed = (failures.get(key) ?? 0) + 1;
+      failures.set(key, failed);
+      if (failed >= FULL_READ_ATTEMPTS) cache.set(key, match);
+    }
     matches.push(match);
   }
   matches.sort((a, b) => b.startedAt - a.startedAt);

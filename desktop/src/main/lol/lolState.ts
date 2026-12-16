@@ -138,6 +138,8 @@ const DEFAULT_MAP_ID = 11;
  * second: keep the last answer instead of asking the client each time.
  */
 let recommendedCache: { key: string; pages: LolRecommendedPage[] } | null = null;
+/** A champion select's queue doesn't change: read it once, not every second. */
+let champSelectQueue: { mapId: number; name: string } | null = null;
 
 async function readRecommended(
   request: LcuRequest,
@@ -195,15 +197,18 @@ export async function readLolState(
       get(request, "/lol-champ-select/v1/session"),
       get(request, "/lol-champ-select/v1/pickable-champion-ids"),
       get(request, "/lol-champ-select/v1/bannable-champion-ids"),
-      get(request, "/lol-gameflow/v1/session"),
+      champSelectQueue ? null : get(request, "/lol-gameflow/v1/session"),
     ]);
-    const queue = readQueue(gameflow);
+    // Keep it only once the client answered with a queue; until then, ask again.
+    const queue = champSelectQueue ?? readQueue(gameflow);
+    if (!champSelectQueue && gameflow) champSelectQueue = queue;
     champSelect = mapChampSelect(session, pickable, bannable, queue.name);
     if (champSelect) {
       champSelect = { ...champSelect, recommended: await readRecommended(request, champSelect, queue.mapId) };
     }
   } else {
     recommendedCache = null;
+    champSelectQueue = null;
   }
 
   return { clientOpen: true, phase, autoAccept, readyCheck, champSelect, runePages };

@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { parseCommand } from "./commands";
 import { parseInstallPath, parseLockfile } from "./lcu";
 import { mapChampSelect, mapRecommended } from "./lolState";
-import { mapAccount, mapGame, parseSavedHistory } from "./matchHistory";
+import type { LcuRequest } from "./lcu";
+import { FULL_READ_ATTEMPTS, mapAccount, mapGame, parseSavedHistory, readMatchHistory } from "./matchHistory";
 
 describe("lockfile", () => {
   test("reads port and password", () => {
@@ -225,5 +226,31 @@ describe("match history", () => {
     expect(saved?.account).toEqual({ gameName: "Iago", tagLine: "SNP", region: "euw", profileIconId: 1, level: 30 });
     expect(parseSavedHistory('{"account":{},"matches":[]}')).toBeNull();
     expect(parseSavedHistory("not json")).toBeNull();
+  });
+});
+
+describe("readMatchHistory retries", () => {
+  const listGame = {
+    gameId: 7,
+    gameCreation: 1,
+    participantIdentities: [{ participantId: 1, player: { puuid: "p1" } }],
+    participants: [{ participantId: 1, championId: 10, teamId: 100, stats: { win: true } }],
+  };
+  const calls: string[] = [];
+  const request: LcuRequest = async (_method, apiPath) => {
+    calls.push(apiPath);
+    if (apiPath === "/lol-summoner/v1/current-summoner")
+      return { status: 200, body: { gameName: "A", tagLine: "BR1", puuid: "p1" } };
+    if (apiPath === "/riotclient/region-locale") return { status: 200, body: { region: "BR" } };
+    if (apiPath.includes("/matches?")) return { status: 200, body: { games: { games: [listGame] } } };
+    return { status: 404, body: null }; // the game's own page always fails
+  };
+
+  test("stops asking for a game page that keeps failing", async () => {
+    const cache = new Map();
+    const failures = new Map<string, number>();
+    for (let i = 0; i < FULL_READ_ATTEMPTS + 2; i++) await readMatchHistory(request, cache, 0, failures);
+    expect(calls.filter((path) => path === "/lol-match-history/v1/games/7")).toHaveLength(FULL_READ_ATTEMPTS);
+    expect(cache.get("p1:7")?.championId).toBe(10);
   });
 });

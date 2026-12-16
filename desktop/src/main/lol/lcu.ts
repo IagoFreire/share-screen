@@ -20,6 +20,11 @@ export interface LcuResponse {
 export type LcuRequest = (method: string, apiPath: string, body?: unknown) => Promise<LcuResponse>;
 
 const REQUEST_TIMEOUT_MS = 5000;
+/**
+ * The client is asked several times a second: keep its connections open instead of a new
+ * TLS handshake for every request (costly for us and for the client).
+ */
+const lcuAgent = new https.Agent({ keepAlive: true, maxSockets: 4, rejectUnauthorized: false });
 const PRODUCT_SETTINGS = "Riot Games/Metadata/league_of_legends.live/league_of_legends.live.product_settings.yaml";
 
 /** `LeagueClient:<pid>:<port>:<password>:https`, or null for anything else. */
@@ -80,6 +85,7 @@ export function createLcuRequest(credentials: LcuCredentials): LcuRequest {
           port: credentials.port,
           method,
           path: apiPath,
+          agent: lcuAgent,
           // The client's certificate is self-signed. Loopback only, never a remote host.
           rejectUnauthorized: false,
           timeout: REQUEST_TIMEOUT_MS,
