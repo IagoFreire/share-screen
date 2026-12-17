@@ -7,6 +7,8 @@ const DATA_FOLDER: &str = "Janja-rs";
 
 #[derive(Debug, Clone)]
 pub struct Paths {
+    /// The folder itself, for the app's own markers.
+    pub folder: PathBuf,
     /// The login, sealed with DPAPI.
     pub session: PathBuf,
     /// `{"autoAccept": bool}`.
@@ -21,6 +23,8 @@ pub struct Paths {
     pub voice_settings: PathBuf,
     /// Who already answered the poll on this PC (`vote_memory`).
     pub vote_memory: PathBuf,
+    /// The last version whose "Novidades" were shown (`ui::whats_new`).
+    pub whats_new: PathBuf,
 }
 
 impl Paths {
@@ -31,6 +35,7 @@ impl Paths {
         let folder = PathBuf::from(app_data).join(DATA_FOLDER);
         std::fs::create_dir_all(&folder)?;
         Ok(Self {
+            folder: folder.clone(),
             session: folder.join("session.bin"),
             lol_settings: folder.join("lol.json"),
             lol_history: folder.join("lol-history.json"),
@@ -38,6 +43,7 @@ impl Paths {
             broadcast_settings: folder.join("broadcast.json"),
             voice_settings: folder.join("voice.json"),
             vote_memory: folder.join("vote.json"),
+            whats_new: folder.join("whats_new.json"),
         })
     }
 }

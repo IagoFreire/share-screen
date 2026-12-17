@@ -2,6 +2,7 @@
 //! running, `janja://` links, the tray, notifications, and knowing it was installed.
 
 pub mod deep_link;
+pub mod electron_import;
 pub mod install;
 pub mod instance;
 pub mod toast;

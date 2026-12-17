@@ -1,0 +1,176 @@
+//! "Novidades": shown once after an update, over the app, with what changed. It keeps the
+//! last version it showed (or skipped) in `whats_new.json`. A fresh install has nothing
+//! to compare with and shows nothing; replacing the Electron app counts as an update.
+
+use std::path::PathBuf;
+
+use eframe::egui::{self, Rect, pos2, vec2};
+use serde::{Deserialize, Serialize};
+
+use super::dialog::{self, ButtonKind};
+use super::theme;
+use crate::update::VERSION;
+
+const WIDTH: f32 = 440.0;
+const LINE_HEIGHT: f32 = 20.0;
+const ITEM_GAP: f32 = 8.0;
+const BULLET_WIDTH: f32 = 16.0;
+const CLOSE: &str = "Entendi";
+
+/// What each version brought, newest first.
+const NOTES: &[Notes] = &[Notes {
+    version: "1.0.0",
+    title: "Novidades da Janja 1.0",
+    intro: "A Janja foi refeita do zero. Por fora é o mesmo app; por dentro, ficou bem mais leve:",
+    items: &[
+        "Ocupa 27 MB no PC, contra 373 MB antes, e abre na metade do tempo.",
+        "Assistir uma live gasta metade do processador: o vídeo agora é decodificado e desenhado pela placa de vídeo.",
+        "O som da live chega com menos atraso.",
+        "Roda num processo só, no lugar de cinco, e usa menos memória.",
+        "Seu login e as configurações do LoL vieram junto.",
+        "Na voz, prefira fone: o cancelamento de eco ainda não chegou nesta versão.",
+    ],
+}];
+
+struct Notes {
+    version: &'static str,
+    title: &'static str,
+    intro: &'static str,
+    items: &'static [&'static str],
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Seen {
+    seen: Option<String>,
+}
+
+pub struct WhatsNew {
+    notes: &'static Notes,
+    path: PathBuf,
+}
+
+/// Whether this start follows an update with notes to show.
+fn should_show(seen: Option<&str>, came_from_electron: bool) -> Option<&'static Notes> {
+    let notes = NOTES.iter().find(|notes| notes.version == VERSION)?;
+    let updated = match seen {
+        Some(seen) => seen != VERSION,
+        None => came_from_electron,
+    };
+    updated.then_some(notes)
+}
+
+impl WhatsNew {
+    /// Decides at startup; whatever it decides, this version counts as seen from now on
+    /// unless the dialog is still to be shown (then it counts once it closes).
+    pub fn at_start(path: PathBuf, came_from_electron: bool) -> Option<Self> {
+        let seen: Seen = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        match should_show(seen.seen.as_deref(), came_from_electron) {
+            Some(notes) => Some(Self { notes, path }),
+            None => {
+                remember(&path);
+                None
+            }
+        }
+    }
+
+    /// Draws the dialog over `area`; true once it closed (and is remembered).
+    pub fn show(&self, ctx: &egui::Context, area: Rect) -> bool {
+        let notes = self.notes;
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        let (pressed, backdrop) = dialog::show_modal(ctx, "whats-new", area, |ui| {
+            let width = WIDTH.min(area.width() - 2.0 * dialog::BACKDROP_PADDING);
+            let text_width = width - 2.0 * dialog::HEAD_PADDING_X - BULLET_WIDTH;
+            let items: Vec<_> = notes
+                .items
+                .iter()
+                .map(|item| dialog::wrapped(ui, item, 14.0, theme::TEXT, text_width, LINE_HEIGHT))
+                .collect();
+            let intro_height = dialog::wrapped(
+                ui,
+                notes.intro,
+                14.0,
+                theme::TEXT_MUTED,
+                width - 2.0 * dialog::HEAD_PADDING_X,
+                LINE_HEIGHT,
+            )
+            .size()
+            .y;
+            let head_height = 18.0 + 24.0 + 4.0 + intro_height + 12.0;
+            let list_height: f32 = items.iter().map(|item| item.size().y + ITEM_GAP).sum();
+            let height = head_height + list_height + 12.0 + dialog::FOOT_HEIGHT;
+            let rect = Rect::from_center_size(area.center(), vec2(width, height));
+            dialog::paint_box(ui, rect);
+            dialog::claim(ui, rect, "whats-new");
+            dialog::paint_head(ui, rect.min, width, notes.title, notes.intro);
+
+            let left = rect.left() + dialog::HEAD_PADDING_X;
+            let mut top = rect.top() + head_height;
+            for item in items {
+                ui.painter().text(
+                    pos2(left + 4.0, top + LINE_HEIGHT / 2.0),
+                    egui::Align2::LEFT_CENTER,
+                    "•",
+                    theme::font(14.0, theme::Weight::Bold),
+                    theme::BLURPLE,
+                );
+                let item_height = item.size().y;
+                ui.painter()
+                    .galley(pos2(left + BULLET_WIDTH, top), item, theme::TEXT);
+                top += item_height + ITEM_GAP;
+            }
+
+            let foot = Rect::from_min_max(
+                pos2(rect.left(), rect.bottom() - dialog::FOOT_HEIGHT),
+                rect.max,
+            );
+            let row = dialog::paint_foot(ui, foot);
+            let button_width = dialog::button_width(ui, CLOSE);
+            let button = Rect::from_min_size(
+                pos2(row.right() - button_width, row.top()),
+                vec2(button_width, dialog::BUTTON_HEIGHT),
+            );
+            dialog::button(ui, button, CLOSE, ButtonKind::Primary, true)
+        });
+        let closed = pressed || backdrop || escape;
+        if closed {
+            remember(&self.path);
+        }
+        closed
+    }
+}
+
+fn remember(path: &PathBuf) {
+    let seen = Seen {
+        seen: Some(VERSION.to_owned()),
+    };
+    let written = serde_json::to_vec(&seen)
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| Ok(std::fs::write(path, bytes)?));
+    if let Err(error) = written {
+        eprintln!("janja: não deu para guardar as novidades vistas: {error:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_install_shows_nothing() {
+        assert!(should_show(None, false).is_none());
+    }
+
+    #[test]
+    fn coming_from_the_electron_app_shows_the_notes() {
+        assert!(should_show(None, true).is_some());
+    }
+
+    #[test]
+    fn an_update_shows_them_once() {
+        assert!(should_show(Some("0.17.0"), false).is_some());
+        assert!(should_show(Some(VERSION), false).is_none());
+    }
+}

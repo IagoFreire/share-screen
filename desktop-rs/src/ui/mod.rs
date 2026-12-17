@@ -17,6 +17,7 @@ mod video_paint;
 mod voice_panel;
 mod voice_rooms;
 mod vote_poll;
+mod whats_new;
 mod widgets;
 
 use std::sync::{Arc, mpsc};
@@ -52,6 +53,7 @@ use stage::StageAction;
 use update_control::UpdateAction;
 use voice_rooms::VoiceAction;
 use vote_poll::VotePoll;
+use whats_new::WhatsNew;
 
 enum Event {
     ServerReady(Server),
@@ -182,6 +184,8 @@ pub struct JanjaApp {
     /// The stored login, held back until the poll is answered.
     pending_login: Option<Login>,
     votes: VoteMemory,
+    /// "Novidades", once the app is open after an update.
+    whats_new: Option<WhatsNew>,
 }
 
 impl JanjaApp {
@@ -213,6 +217,9 @@ impl JanjaApp {
 
         // The poll runs until a user gets through once; logging out asks again.
         let votes = VoteMemory::new(paths.vote_memory.clone());
+        // Replacing the Electron app: its login, poll answer and League settings.
+        let imported = crate::desktop::electron_import::run(&paths, &store, &votes);
+        let whats_new = WhatsNew::at_start(paths.whats_new.clone(), imported.login);
         let stored = store.load();
         let needs_poll = stored
             .as_ref()
@@ -257,6 +264,7 @@ impl JanjaApp {
             poll: needs_poll.then(VotePoll::default),
             pending_login,
             votes,
+            whats_new,
         }
     }
 
@@ -723,6 +731,11 @@ impl JanjaApp {
             && pair.show(ctx, area)
         {
             self.pair = None;
+        }
+        if let Some(whats_new) = &self.whats_new
+            && whats_new.show(ctx, area)
+        {
+            self.whats_new = None;
         }
     }
 

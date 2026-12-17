@@ -1,5 +1,6 @@
 # Builds the release app and its installer: target\installer\Janja-rs-Setup-<version>.exe.
-# Upload that file to a GitHub release for installed copies to update to it.
+# Upload it, with latest.yml, to a GitHub release: copies of this app update to it,
+# and so do Electron Janja installs (latest.yml is their feed).
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -31,4 +32,25 @@ if (-not $iscc) { throw "Inno Setup 6 is not installed." }
 
 & $iscc "/DAppVersion=$version" "$PSScriptRoot\janja-rs.iss"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
-Write-Host "Installer: $root\target\installer\Janja-rs-Setup-$version.exe"
+$name = "Janja-rs-Setup-$version.exe"
+$installer = "$root\target\installer\$name"
+
+# latest.yml, what the Electron Janja's updater reads: publishing it with the installer
+# moves those installs over to this app (the installer replaces the Electron one).
+$bytes = [IO.File]::ReadAllBytes($installer)
+$sha512 = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash($bytes))
+$date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+$yml = @"
+version: $version
+files:
+  - url: $name
+    sha512: $sha512
+    size: $($bytes.Length)
+path: $name
+sha512: $sha512
+releaseDate: '$date'
+"@
+[IO.File]::WriteAllText("$root\target\installer\latest.yml", $yml.Replace("`r`n", "`n") + "`n")
+
+Write-Host "Installer: $installer"
+Write-Host "Electron feed: $root\target\installer\latest.yml"
