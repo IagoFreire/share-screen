@@ -55,6 +55,7 @@ fn main() -> anyhow::Result<()> {
             // The title bar is the app's own (shell.ts's titleBar), like the Electron window.
             .with_decorations(false)
             .with_icon(Arc::new(window_icon())),
+        wgpu_options: graphics_options(),
         ..Default::default()
     };
     eframe::run_native(
@@ -70,4 +71,23 @@ fn main() -> anyhow::Result<()> {
 
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
     Ok(())
+}
+
+/// DirectX 12 only (wgpu would otherwise also load the Vulkan and OpenGL drivers to compare
+/// them), with the allocator set to small blocks: by default it maps 64–128 MB of video
+/// memory at a time, which a window of panels and one video never fills.
+fn graphics_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    let device = Arc::clone(&setup.device_descriptor);
+    setup.device_descriptor = Arc::new(move |adapter| {
+        let mut descriptor = device(adapter);
+        descriptor.memory_hints = eframe::wgpu::MemoryHints::MemoryUsage;
+        descriptor
+    });
+    WgpuConfiguration {
+        wgpu_setup: WgpuSetup::CreateNew(setup),
+        ..Default::default()
+    }
 }
