@@ -39,6 +39,17 @@ pub enum Weight {
 
 const SEMIBOLD: &str = "semibold";
 const BOLD: &str = "bold";
+/// The poll's `--poll-serif` (Georgia, bold) and its urna "FIM" (Arial Black).
+const SERIF_BOLD: &str = "serif-bold";
+const BLACK: &str = "black";
+
+pub fn serif_bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SERIF_BOLD.into()))
+}
+
+pub fn black(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(BLACK.into()))
+}
 
 pub fn font(size: f32, weight: Weight) -> FontId {
     let family = match weight {
@@ -96,6 +107,12 @@ fn install_fonts(ctx: &egui::Context) {
             FontFamily::Name(SEMIBOLD.into()),
         ),
         ("segoe-bold", "segoeuib.ttf", FontFamily::Name(BOLD.into())),
+        (
+            "georgia-bold",
+            "georgiab.ttf",
+            FontFamily::Name(SERIF_BOLD.into()),
+        ),
+        ("arial-black", "ariblk.ttf", FontFamily::Name(BLACK.into())),
     ];
     for (name, file, family) in faces {
         let mut chain = fallbacks.clone();

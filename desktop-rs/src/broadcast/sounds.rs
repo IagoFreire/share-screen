@@ -44,16 +44,31 @@ fn play_file(path: &str) {
     }
 }
 
-/// MP3 goes through MCI, on a thread of its own (it waits for the end, then closes).
+/// The urna's end-of-vote beep (votePoll.ts), at a fifth of its recorded loudness.
+const URNA: &[u8] = include_bytes!("../../assets/urna.mp3");
+/// MCI volume runs 0..=1000; the poll plays the urna at 0.2.
+const URNA_VOLUME: u32 = 200;
+const FULL_VOLUME: u32 = 1000;
+
 fn play_knock() {
-    std::thread::spawn(|| {
-        let path = std::env::temp_dir().join("janja-rs-knock.mp3");
-        if std::fs::write(&path, DOOR_KNOCK).is_err() {
+    play_mp3(DOOR_KNOCK, "knock", FULL_VOLUME);
+}
+
+pub fn play_urna() {
+    play_mp3(URNA, "urna", URNA_VOLUME);
+}
+
+/// MP3 goes through MCI, on a thread of its own (it waits for the end, then closes).
+fn play_mp3(bytes: &'static [u8], name: &'static str, volume: u32) {
+    std::thread::spawn(move || {
+        let path = std::env::temp_dir().join(format!("janja-rs-{name}.mp3"));
+        if std::fs::write(&path, bytes).is_err() {
             return;
         }
-        let alias = format!("janja_knock_{}", std::process::id());
+        let alias = format!("janja_{name}_{}", std::process::id());
         let commands = [
             format!("open \"{}\" type mpegvideo alias {alias}", path.display()),
+            format!("setaudio {alias} volume to {volume}"),
             format!("play {alias} wait"),
             format!("close {alias}"),
         ];

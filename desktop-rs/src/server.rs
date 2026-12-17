@@ -8,6 +8,14 @@ use serde_json::{Value, json};
 use crate::auth::Login;
 use crate::relay::VoiceLocation;
 
+/// A login code for another device (`PairCode`): good once, until `expires_at` (Unix ms).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairCode {
+    pub code: String,
+    pub expires_at: i64,
+}
+
 /// What GET /api/desktop/voice said.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceLookup {
@@ -151,6 +159,28 @@ impl Server {
         Ok(response.error_for_status()?.json().await?)
     }
 
+    /// "Conectar celular": a 6-digit code the phone (or another Janja) logs in with, for
+    /// this same account. The user is only how the phone shows the account.
+    pub async fn pair_code(&self, login: &Login) -> anyhow::Result<PairCode> {
+        let response = self
+            .http
+            .post(format!("{}/api/desktop/pair-code", self.origin))
+            .bearer_auth(&login.session)
+            .json(&json!({ "user": login.user }))
+            .send()
+            .await?;
+        Ok(response.error_for_status()?.json().await?)
+    }
+
+    /// The address the phone opens, as the dialog writes it ("share.example:8443").
+    pub fn host(&self) -> String {
+        let without_scheme = self
+            .origin
+            .split_once("://")
+            .map_or(self.origin.as_str(), |(_, rest)| rest);
+        without_scheme.trim_end_matches('/').to_owned()
+    }
+
     /// "Entrar com código": a code made by a logged-in Janja, the phone or the Activity.
     /// The error is a pt-BR message ready to show.
     pub async fn login_with_code(&self, typed: &str) -> Result<Login, String> {
@@ -201,5 +231,6 @@ mod tests {
             origin: "https://share.example:8443".into(),
         };
         assert_eq!(server.lol_socket_url(), "wss://share.example:8443/lol");
+        assert_eq!(server.host(), "share.example:8443");
     }
 }

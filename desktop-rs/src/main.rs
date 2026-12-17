@@ -5,6 +5,7 @@
 
 mod auth;
 mod broadcast;
+mod desktop;
 mod lol;
 mod paths;
 mod place;
@@ -13,7 +14,9 @@ mod relay;
 mod server;
 mod sidebar;
 mod ui;
+mod update;
 mod voice;
+mod vote_memory;
 
 use std::sync::Arc;
 
@@ -36,6 +39,14 @@ fn main() -> anyhow::Result<()> {
         .build()?;
     let handle = runtime.handle().clone();
 
+    // A second launch (the shortcut again, a janja:// link) goes to the running copy.
+    let args: Vec<String> = std::env::args().collect();
+    let launches = match desktop::instance::claim(&handle, args.clone()) {
+        desktop::instance::Claim::First(launches) => launches,
+        desktop::instance::Claim::HandedOver => return Ok(()),
+    };
+    desktop::install::claim_app_id();
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Janja")
@@ -49,7 +60,11 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "Janja",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::JanjaApp::new(cc, handle, paths)))),
+        Box::new(move |cc| {
+            Ok(Box::new(ui::JanjaApp::new(
+                cc, handle, paths, launches, &args,
+            )))
+        }),
     )
     .map_err(|error| anyhow::anyhow!("the window failed: {error}"))?;
 

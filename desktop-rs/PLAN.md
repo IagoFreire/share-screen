@@ -61,6 +61,18 @@ isso torna a parte de vídeo viável em Rust.
    volume do microfone, sensibilidade, "Testar microfone", "Testar saída"). Opus 48 kHz a
    40 kbps, cancelamento de ruído com RNNoise (`nnnoiseless`), volta sozinho para a sala se a
    conexão cair. Sem equivalente em Rust: o cancelamento de eco e o ganho automático do Chromium.
-6. **Acabamento** — bandeja, uma instância só, links `janja://`, notificações (entre elas
-   "Sua transmissão parou" e "Alguém bateu na porta"), atualização
-   pelo GitHub, enquete, "Conectar celular" (o botão já está lá), instalador.
+6. **Acabamento** ✅ — bandeja (fechar com live esconde; "Abrir Janja", "Encerrar
+   transmissão", "Sair"; bolinha vermelha ao vivo), uma instância só (pipe nomeado: a
+   segunda cópia passa os argumentos e sai), links `janja://transmit` (esperam o login),
+   notificações do Windows ("Sua transmissão parou", "Alguém bateu na porta" com a
+   janela escondida; clicar traz a janela), atualização pelo GitHub (botão e painel na
+   barra; baixa `Janja-rs-Setup-<versão>.exe`, confere o SHA-256 do GitHub e roda o
+   instalador quieto), enquete (lembra quem passou, esquece no logout, Lula fecha),
+   "Conectar celular" (código de 6 dígitos com contagem) e instalador Inno Setup
+   (`installer/build.ps1` → `target/installer/`, por usuário, sem admin).
+   Testado ao vivo: enquete nos dois lados, "Conectar celular", painel de atualização
+   ("só no app instalado" no debug), segunda cópia com link abrindo o Transmitir na
+   primeira, fechar sem live sai de vez. Falta testar ao vivo: bandeja durante uma live,
+   as notificações, instalar e atualizar pelo instalador.
+   Atenção: o instalador registra `janja://` para este app, tomando os links do Electron
+   no mesmo PC; a contagem do código usa o relógio do PC, como no Electron.

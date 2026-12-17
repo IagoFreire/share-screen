@@ -44,6 +44,7 @@ pub enum Icon {
     VoiceRoom,
     Check,
     Dropdown,
+    Download,
 }
 
 impl Icon {
@@ -83,6 +84,7 @@ impl Icon {
             Self::VoiceRoom => "bytes://icon-vc-speaker.svg",
             Self::Check => "bytes://icon-vc-check.svg",
             Self::Dropdown => "bytes://icon-vc-dropdown.svg",
+            Self::Download => "bytes://icon-download.svg",
         }
     }
 
@@ -189,6 +191,9 @@ impl Icon {
             }
             Self::Dropdown => {
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M7 9.5l5 5 5-5z"/></svg>"##
+            }
+            Self::Download => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M11 4h2v8.17l3.59-3.58L18 10l-6 6-6-6 1.41-1.41L11 12.17zM5 18h14v2H5z"/></svg>"##
             }
         }
     }

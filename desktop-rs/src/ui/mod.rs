@@ -5,14 +5,17 @@ mod chrome;
 mod dialog;
 mod going_live;
 mod login;
+mod pair_dialog;
 mod player_menus;
 mod shell;
 mod stage;
 mod theme;
 mod transmit;
 mod transmit_settings;
+mod update_control;
 mod voice_panel;
 mod voice_rooms;
+mod vote_poll;
 mod widgets;
 
 use std::sync::{Arc, mpsc};
@@ -24,6 +27,10 @@ use tokio::sync::oneshot;
 use crate::auth::Login;
 use crate::auth::loopback::login_with_discord;
 use crate::auth::store::SessionStore;
+use crate::desktop::deep_link::{self, TransmitLink};
+use crate::desktop::instance::Launches;
+use crate::desktop::tray::{self, AppTray, TrayCommand};
+use crate::desktop::{install, toast};
 use crate::lol::bridge::{self, BridgeConfig, BridgeHandle, Control};
 use crate::paths::Paths;
 use crate::place::{self, LivePlace, PlaceInput, PlaceKind, VoiceRoomSeat};
@@ -33,12 +40,17 @@ use crate::relay::room::{self, Endpoints, RoomConnection, RoomEvent, RoomTarget}
 use crate::relay::voice::{self, VoiceEvent, VoicePoller, VoiceState};
 use crate::server::{Server, origin_candidates};
 use crate::sidebar;
+use crate::update::Updater;
 use crate::voice::session::{self as voice_rooms_session, Outcome, VoiceSession};
-use going_live::{Broadcasting, Connection, LiveEvent};
+use crate::vote_memory::VoteMemory;
+use going_live::{Broadcasting, Connection, LiveEvent, Notice};
 use login::{LoginAction, LoginForm};
+use pair_dialog::PairDialog;
 use shell::{ShellAction, ShellModel};
 use stage::StageAction;
+use update_control::UpdateAction;
 use voice_rooms::VoiceAction;
+use vote_poll::VotePoll;
 
 enum Event {
     ServerReady(Server),
@@ -151,14 +163,39 @@ pub struct JanjaApp {
     hidden: HiddenWatch,
     /// Waiting for the browser; sending on it (or dropping it) gives up.
     discord_cancel: Option<oneshot::Sender<()>>,
+    /// Later launches of the app (`second-instance`).
+    launches: Launches,
+    tray: Option<AppTray>,
+    tray_commands: Option<mpsc::Receiver<TrayCommand>>,
+    updater: Updater,
+    /// "Sair" or an update: the window closes for real, live or not.
+    quitting: bool,
+    /// Tucked into the tray mid-broadcast.
+    tucked: bool,
+    /// A janja:// link, kept until there is a login to open the dialog with.
+    pending_transmit: Option<TransmitLink>,
+    /// "Conectar celular".
+    pair: Option<PairDialog>,
+    /// "Em quem você votou?", before anything else.
+    poll: Option<VotePoll>,
+    /// The stored login, held back until the poll is answered.
+    pending_login: Option<Login>,
+    votes: VoteMemory,
 }
 
 impl JanjaApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, runtime: Handle, paths: Paths) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        runtime: Handle,
+        paths: Paths,
+        launches: Launches,
+        args: &[String],
+    ) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        launches.attach(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
         let store = SessionStore::new(paths.session.clone());
-        let hidden = HiddenWatch::load(paths.player_settings.clone());
+        let hidden_watch = HiddenWatch::load(paths.player_settings.clone());
         let (sender, receiver) = mpsc::channel();
         let events = Events {
             sender,
@@ -170,8 +207,30 @@ impl JanjaApp {
             ready.send(Event::ServerReady(Server::pick(origin_candidates()).await));
         });
 
+        // The poll runs until a user gets through once; logging out asks again.
+        let votes = VoteMemory::new(paths.vote_memory.clone());
+        let stored = store.load();
+        let needs_poll = stored
+            .as_ref()
+            .is_none_or(|login| !votes.has_passed(&login.user.id));
+        let (session, pending_login) = if needs_poll {
+            (None, stored)
+        } else {
+            (stored.map(Session::new), None)
+        };
+        let (tray, tray_commands) = match AppTray::create(&cc.egui_ctx, chrome::JANJA_PNG) {
+            Some((tray, commands)) => (Some(tray), Some(commands)),
+            None => (None, None),
+        };
+        let repaint = cc.egui_ctx.clone();
+        let updater = Updater::start(
+            runtime.clone(),
+            install::is_installed(),
+            Arc::new(move || repaint.request_repaint()),
+        );
+
         Self {
-            session: store.load().map(Session::new),
+            session,
             runtime,
             paths,
             store,
@@ -181,8 +240,19 @@ impl JanjaApp {
             bridge: None,
             form: LoginForm::default(),
             fullscreen: false,
-            hidden,
+            hidden: hidden_watch,
             discord_cancel: None,
+            launches,
+            tray,
+            tray_commands,
+            updater,
+            quitting: false,
+            tucked: false,
+            pending_transmit: deep_link::find_transmit_link(args),
+            pair: None,
+            poll: needs_poll.then(VotePoll::default),
+            pending_login,
+            votes,
         }
     }
 
@@ -200,8 +270,12 @@ impl JanjaApp {
                 Event::Voice(VoiceEvent::SessionInvalid) => self.log_out(),
                 Event::Room { generation, event } => self.room_event(generation, event),
                 Event::Live { attempt, event } => {
-                    if let Some(session) = &mut self.session {
-                        session.broadcasting.on_event(attempt, event);
+                    let notice = self
+                        .session
+                        .as_mut()
+                        .and_then(|session| session.broadcasting.on_event(attempt, event));
+                    if let Some(notice) = notice {
+                        self.notify(notice);
                     }
                 }
             }
@@ -268,7 +342,9 @@ impl JanjaApp {
         let token = self
             .session
             .as_ref()
-            .map(|session| session.login.session.clone());
+            .map(|session| &session.login)
+            .or(self.pending_login.as_ref())
+            .map(|login| login.session.clone());
         let _guard = self.runtime.enter();
         self.bridge = Some(bridge::spawn(config, token));
         self.server = Some(server);
@@ -286,6 +362,8 @@ impl JanjaApp {
                     eprintln!("Saving the login failed: {error}");
                 }
                 self.tell_bridge(Some(login.session.clone()));
+                // Answered the poll just before logging in.
+                self.votes.remember(&login.user.id);
                 self.form = LoginForm::default();
                 self.session = Some(Session::new(login));
                 self.start_session();
@@ -424,7 +502,14 @@ impl JanjaApp {
             eprintln!("Clearing the login failed: {error}");
         }
         self.tell_bridge(None);
+        // The next login answers the poll again.
+        if let Some(session) = &self.session {
+            self.votes.forget(&session.login.user.id);
+        }
         self.session = None;
+        self.pending_login = None;
+        self.pair = None;
+        self.poll = Some(VotePoll::default());
     }
 
     fn tell_bridge(&self, session: Option<String>) {
@@ -489,8 +574,16 @@ impl JanjaApp {
                     session.broadcasting.transmit_clicked(place, settings);
                 }
             }
-            // "Conectar celular" (phase 6).
-            ShellAction::ConnectPhone => {}
+            ShellAction::ConnectPhone => {
+                if let (Some(server), Some(session)) = (&self.server, &self.session) {
+                    self.pair = Some(PairDialog::open(
+                        self.runtime.clone(),
+                        server.clone(),
+                        session.login.clone(),
+                        &self.events.ctx,
+                    ));
+                }
+            }
             ShellAction::Voice(VoiceAction::PickLive { room_id, slot }) => {
                 self.pick(&room_id, slot);
             }
@@ -622,6 +715,123 @@ impl JanjaApp {
             token: session.login.session.clone(),
         };
         session.broadcasting.show(ctx, area, connection);
+        if let Some(pair) = &mut self.pair
+            && pair.show(ctx, area)
+        {
+            self.pair = None;
+        }
+    }
+
+    /// The poll answered: into the app (and the held login), or the app closes.
+    fn finish_poll(&mut self, ctx: &egui::Context, outcome: vote_poll::Outcome) {
+        self.poll = None;
+        match outcome {
+            vote_poll::Outcome::Pass => {
+                if let Some(login) = self.pending_login.take() {
+                    self.votes.remember(&login.user.id);
+                    self.session = Some(Session::new(login));
+                    self.start_session();
+                }
+            }
+            vote_poll::Outcome::Close => self.quit(ctx),
+        }
+    }
+
+    /// Other launches, the tray, the close button and the tray badge.
+    fn follow_desktop(&mut self, ctx: &egui::Context) {
+        for args in self.launches.take() {
+            Self::bring_up(ctx);
+            self.tucked = false;
+            if let Some(link) = deep_link::find_transmit_link(&args) {
+                self.pending_transmit = Some(link);
+            }
+        }
+        let commands: Vec<TrayCommand> = self
+            .tray_commands
+            .as_ref()
+            .map(|commands| commands.try_iter().collect())
+            .unwrap_or_default();
+        for command in commands {
+            match command {
+                TrayCommand::Open => {
+                    Self::bring_up(ctx);
+                    self.tucked = false;
+                }
+                TrayCommand::EndLive => {
+                    if let Some(session) = &mut self.session {
+                        session.broadcasting.end();
+                    }
+                }
+                TrayCommand::Quit => self.quit(ctx),
+            }
+        }
+
+        let live = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.broadcasting.is_live());
+        if ctx.input(|input| input.viewport().close_requested())
+            && tray::hides_to_tray(live, self.quitting)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.tucked = true;
+        }
+        if let Some(tray) = &mut self.tray {
+            tray.set_live(live);
+        }
+
+        // A janja:// link opens the Transmitir dialog once someone is logged in.
+        if self.session.is_some()
+            && self.poll.is_none()
+            && let Some(link) = self.pending_transmit.take()
+        {
+            self.open_transmit_from_activity(link.room_id, link.guild_id);
+        }
+    }
+
+    /// The window back on screen and in front (`showMainWindow`).
+    fn bring_up(ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// "Sair": a live ends first, so viewers see it stop, then the window closes.
+    fn quit(&mut self, ctx: &egui::Context) {
+        if let Some(session) = &mut self.session {
+            session.broadcasting.end_now();
+        }
+        self.quitting = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// "Reiniciar e instalar": like quitting, with the installer started first.
+    fn install_update(&mut self, ctx: &egui::Context) {
+        if let Some(session) = &mut self.session {
+            session.broadcasting.end_now();
+        }
+        if self.updater.launch_installer() {
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// A Windows notification; clicking it brings the window up.
+    fn notify(&self, notice: Notice) {
+        let ctx = &self.events.ctx;
+        let (title, body) = match notice {
+            Notice::Stopped(message) => ("Sua transmissão parou", message),
+            Notice::Knock => {
+                let minimized = ctx.input(|input| input.viewport().minimized.unwrap_or(false));
+                if !minimized && !self.tucked {
+                    return;
+                }
+                ("Alguém bateu na porta", "Abra a Janja para ver.".to_owned())
+            }
+        };
+        let ctx = ctx.clone();
+        toast::notify(title, &body, move || Self::bring_up(&ctx));
     }
 
     /// Tela cheia: only the player, over the whole window.
@@ -642,6 +852,7 @@ impl eframe::App for JanjaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         let ctx = ui.ctx().clone();
+        self.follow_desktop(&ctx);
         self.notice_focus(&ctx);
 
         let window = ui.max_rect();
@@ -655,7 +866,12 @@ impl eframe::App for JanjaApp {
             self.show_fullscreen(ui, window);
             return;
         }
-        if self.session.is_some() {
+        if let Some(poll) = &mut self.poll {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content));
+            if let Some(outcome) = poll.show(&mut child, content) {
+                self.finish_poll(&ctx, outcome);
+            }
+        } else if self.session.is_some() {
             self.show_logged_in(ui, content);
         } else {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content));
@@ -666,6 +882,14 @@ impl eframe::App for JanjaApp {
             }
         }
         chrome::title_bar(ui, bar);
+        let update_right = bar.right() - 3.0 * update_control::BUTTON_WIDTH;
+        let update_button = Rect::from_min_max(
+            pos2(update_right - update_control::BUTTON_WIDTH, bar.top()),
+            pos2(update_right, bar.bottom()),
+        );
+        if update_control::show(ui, update_button, &self.updater) == Some(UpdateAction::Install) {
+            self.install_update(&ctx);
+        }
         chrome::resize_edges(ui, window);
     }
 }

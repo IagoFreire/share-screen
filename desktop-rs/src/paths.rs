@@ -19,6 +19,8 @@ pub struct Paths {
     pub broadcast_settings: PathBuf,
     /// Microphone, sensitivity, devices and each person's volume (`voice::prefs`).
     pub voice_settings: PathBuf,
+    /// Who already answered the poll on this PC (`vote_memory`).
+    pub vote_memory: PathBuf,
 }
 
 impl Paths {
@@ -35,6 +37,7 @@ impl Paths {
             player_settings: folder.join("player.json"),
             broadcast_settings: folder.join("broadcast.json"),
             voice_settings: folder.join("voice.json"),
+            vote_memory: folder.join("vote.json"),
         })
     }
 }

@@ -1,0 +1,63 @@
+; The Janja (Rust) installer: per user, no admin, one click like the Electron app's NSIS
+; one. build.ps1 passes AppVersion from Cargo.toml. The app updates itself by running a
+; newer copy of this installer quietly (/VERYSILENT), which reopens it when done.
+
+#ifndef AppVersion
+  #error Pass /DAppVersion=x.y.z (build.ps1 does)
+#endif
+
+#define AppName "Janja"
+#define ShortcutName "Janja Rust"
+#define AppExe "janja.exe"
+; Must match desktop::install::APP_USER_MODEL_ID: notifications need it on the shortcut.
+#define AppUserModelId "dev.iagofreire.janja-rs"
+
+[Setup]
+AppId={{6E3C1B7A-52D4-4E0F-9A86-3F1D2C7B9E41}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher=Iago Freire
+DefaultDirName={localappdata}\Programs\Janja-rs
+PrivilegesRequired=lowest
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableWelcomePage=yes
+DisableReadyPage=yes
+OutputDir=..\target\installer
+OutputBaseFilename=Janja-rs-Setup-{#AppVersion}
+SetupIconFile=janja.ico
+UninstallDisplayIcon={app}\janja.ico
+UninstallDisplayName={#ShortcutName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+; An update runs while the app is still closing: wait for it rather than fail.
+CloseApplications=force
+RestartApplications=no
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+
+[Languages]
+Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+
+[Files]
+Source: "..\target\release\janja.exe"; DestDir: "{app}"; Flags: ignoreversion
+; The per-app sound for lives (desktop/native/audio-helper), beside the app.
+Source: "..\..\desktop\native\audio-helper\target\release\audio-helper.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "janja.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{userprograms}\{#ShortcutName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\janja.ico"; AppUserModelID: "{#AppUserModelId}"
+Name: "{userdesktop}\{#ShortcutName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\janja.ico"; AppUserModelID: "{#AppUserModelId}"
+
+[Registry]
+; janja:// links ("Compartilhar tela" in the Discord Activity) open this app.
+Root: HKCU; Subkey: "Software\Classes\janja"; ValueType: string; ValueName: ""; ValueData: "URL:Janja"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\janja"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\janja\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\janja.ico"
+Root: HKCU; Subkey: "Software\Classes\janja\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+
+[Run]
+; Also after a quiet update, so the new version opens by itself.
+Filename: "{app}\{#AppExe}"; Description: "Abrir a Janja"; Flags: nowait postinstall

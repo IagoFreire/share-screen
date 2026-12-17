@@ -27,6 +27,15 @@ pub enum LiveEvent {
     Status(LiveStatus),
 }
 
+/// What the live has to tell you even with the window out of sight (`api.notify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// "Sua transmissão parou", with why.
+    Stopped(String),
+    /// Someone knocked (the other alerts pass for the real thing and say nothing).
+    Knock,
+}
+
 /// Who watches, as the panel shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Audience {
@@ -83,23 +92,34 @@ impl Broadcasting {
     }
 
     pub fn end(&mut self) {
-        self.audience = None;
-        self.chime = JoinChime::default();
-        self.asked_about_leaving = false;
-        self.confirming_leave = false;
-        self.live_room = None;
-        if let Some(live) = self.live.take() {
+        if let Some(live) = self.take_live() {
             // Stopping joins the capture and encoder threads: not on the UI thread.
             std::thread::spawn(move || live.stop());
         }
     }
 
-    pub fn on_event(&mut self, attempt: u64, event: LiveEvent) {
+    /// Ends the live before returning, for quitting: the relay hears it stop.
+    pub fn end_now(&mut self) {
+        if let Some(live) = self.take_live() {
+            live.stop();
+        }
+    }
+
+    fn take_live(&mut self) -> Option<Live> {
+        self.audience = None;
+        self.chime = JoinChime::default();
+        self.asked_about_leaving = false;
+        self.confirming_leave = false;
+        self.live_room = None;
+        self.live.take()
+    }
+
+    pub fn on_event(&mut self, attempt: u64, event: LiveEvent) -> Option<Notice> {
         if attempt != self.attempt {
             if let LiveEvent::Started(Ok(live)) = event {
                 std::thread::spawn(move || live.stop());
             }
-            return;
+            return None;
         }
         match event {
             LiveEvent::Started(Ok(live)) => {
@@ -123,14 +143,16 @@ impl Broadcasting {
                     video_watchers,
                 });
             }
-            LiveEvent::Status(LiveStatus::Alert(sound)) => sounds::play_alert(&sound),
+            LiveEvent::Status(LiveStatus::Alert(sound)) => {
+                sounds::play_alert(&sound);
+                return (sound == "knock").then_some(Notice::Knock);
+            }
             LiveEvent::Status(LiveStatus::Ended(message)) => {
-                if let Some(message) = message {
-                    eprintln!("Sua transmissão parou: {message}");
-                }
                 self.end();
+                return message.map(Notice::Stopped);
             }
         }
+        None
     }
 
     /// Where you are now; leaving the live's room asks once whether to end it.
