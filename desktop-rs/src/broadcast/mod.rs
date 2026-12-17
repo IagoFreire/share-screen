@@ -5,6 +5,7 @@ pub mod capture;
 pub mod choice;
 pub mod clock;
 pub mod convert;
+mod duplication;
 pub mod encoder;
 pub mod gate;
 pub mod gpu;
@@ -22,7 +23,7 @@ pub mod video;
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::{Sender, channel};
     use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::POINT;
@@ -49,9 +50,15 @@ mod tests {
     }
 
     /// Captures the main screen for a second and a half through `encoder`.
-    fn capture_through(gpu: &Gpu, mut encoder: Encoder) -> Vec<EncodedFrame> {
+    fn capture_through(gpu: &Gpu, encoder: Encoder) -> Vec<EncodedFrame> {
+        capture_with(gpu, encoder, Capture::start)
+    }
+
+    type Start = fn(&Gpu, Target, Sender<Signal>) -> anyhow::Result<Capture>;
+
+    fn capture_with(gpu: &Gpu, mut encoder: Encoder, start: Start) -> Vec<EncodedFrame> {
         let (signal, signals) = channel();
-        let mut capture = Capture::start(gpu, primary_monitor(), signal).expect("capture");
+        let mut capture = start(gpu, primary_monitor(), signal).expect("capture");
         let mut converter = Converter::new(gpu).expect("converter");
         let mut frames = Vec::new();
         let started = Instant::now();
@@ -123,6 +130,16 @@ mod tests {
         let gpu = Gpu::new(None).expect("gpu");
         let encoder = Encoder::software(SETTINGS).expect("software encoder");
         let frames = capture_through(&gpu, encoder);
+        assert!(decoded_pictures(&frames) > 0);
+    }
+
+    /// Windows 10's capture of a screen (no yellow border), tried on any Windows.
+    #[test]
+    #[ignore = "needs a screen"]
+    fn desktop_duplication_makes_a_stream_the_player_decodes() {
+        let gpu = Gpu::new(None).expect("gpu");
+        let encoder = Encoder::software(SETTINGS).expect("software encoder");
+        let frames = capture_with(&gpu, encoder, Capture::duplication);
         assert!(decoded_pictures(&frames) > 0);
     }
 }

@@ -4,6 +4,9 @@
 //! Frames are only delivered when the picture changes. A frame is used and let go right
 //! away: they come from a pool of two, and one held on to starves the capture (the live
 //! froze under fullscreen games in the current app until it stopped doing that).
+//!
+//! Windows 10 can't drop the yellow border this capture draws around its source; there a
+//! screen goes through Desktop Duplication instead (`duplication`), like in Chromium.
 
 use std::sync::mpsc::Sender;
 
@@ -25,6 +28,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::core::{IInspectable, Interface, factory};
 
+use super::duplication::Duplication;
 use super::gpu::Gpu;
 
 /// What a live shows: a whole monitor or one window, by handle.
@@ -46,7 +50,7 @@ pub enum Signal {
 
 /// The frame being worked on; dropping it hands the texture back to the pool.
 pub struct Captured {
-    _frame: Direct3D11CaptureFrame,
+    _frame: Option<Direct3D11CaptureFrame>,
     pub texture: ID3D11Texture2D,
     /// The part of the texture with picture in it (a window can be smaller than the pool).
     pub width: u32,
@@ -55,7 +59,12 @@ pub struct Captured {
     pub time_100ns: i64,
 }
 
-pub struct Capture {
+pub enum Capture {
+    Windows(WindowsCapture),
+    Duplication(Duplication),
+}
+
+pub struct WindowsCapture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     device: IDirect3DDevice,
@@ -67,6 +76,47 @@ const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
 impl Capture {
     pub fn start(gpu: &Gpu, target: Target, signal: Sender<Signal>) -> Result<Self> {
+        let windows = WindowsCapture::new(gpu, target, signal.clone())?;
+        if windows.drops_border() {
+            windows.begin()?;
+            return Ok(Self::Windows(windows));
+        }
+        // Windows 10: a screen without the border; a window (or a failure) keeps it.
+        if let Target::Monitor(monitor) = target {
+            match Duplication::start(gpu, monitor, signal) {
+                Ok(duplication) => return Ok(Self::Duplication(duplication)),
+                Err(error) => eprintln!("janja: captura com borda amarela: {error:#}"),
+            }
+        }
+        windows.begin()?;
+        Ok(Self::Windows(windows))
+    }
+
+    /// Desktop Duplication even where the border could be dropped, to test it anywhere.
+    #[cfg(test)]
+    pub fn duplication(gpu: &Gpu, target: Target, signal: Sender<Signal>) -> Result<Self> {
+        let Target::Monitor(monitor) = target else {
+            anyhow::bail!("only screens");
+        };
+        Ok(Self::Duplication(Duplication::start(gpu, monitor, signal)?))
+    }
+
+    pub fn latest(&mut self) -> Result<Option<Captured>> {
+        match self {
+            Self::Windows(capture) => capture.latest(),
+            Self::Duplication(capture) => Ok(capture.latest()?.map(|picture| Captured {
+                _frame: None,
+                texture: picture.texture,
+                width: picture.width,
+                height: picture.height,
+                time_100ns: picture.time_100ns,
+            })),
+        }
+    }
+}
+
+impl WindowsCapture {
+    fn new(gpu: &Gpu, target: Target, signal: Sender<Signal>) -> Result<Self> {
         let item = capture_item(target).context("source")?;
         let dxgi: IDXGIDevice = gpu.device.cast()?;
         // SAFETY: wraps our own live device for WinRT.
@@ -94,9 +144,6 @@ impl Capture {
         )?;
         let session = pool.CreateCaptureSession(&item)?;
         let _ = session.SetIsCursorCaptureEnabled(true);
-        // Windows 11 draws a yellow border around what is captured; nobody asked for it.
-        let _ = session.SetIsBorderRequired(false);
-        session.StartCapture()?;
         Ok(Self {
             pool,
             session,
@@ -105,8 +152,18 @@ impl Capture {
         })
     }
 
+    /// Windows draws a yellow border around what it captures; from Windows 11 on it can be
+    /// asked not to (the property doesn't exist on Windows 10).
+    fn drops_border(&self) -> bool {
+        self.session.SetIsBorderRequired(false).is_ok()
+    }
+
+    fn begin(&self) -> Result<()> {
+        Ok(self.session.StartCapture()?)
+    }
+
     /// The newest frame waiting, older ones dropped: latency over completeness.
-    pub fn latest(&mut self) -> Result<Option<Captured>> {
+    fn latest(&mut self) -> Result<Option<Captured>> {
         let mut newest = None;
         while let Ok(frame) = self.pool.TryGetNextFrame() {
             newest = Some(frame);
@@ -126,7 +183,7 @@ impl Capture {
         let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
         let time_100ns = frame.SystemRelativeTime()?.duration;
         Ok(Some(Captured {
-            _frame: frame,
+            _frame: Some(frame),
             texture,
             width: content.Width.max(2) as u32,
             height: content.Height.max(2) as u32,
@@ -135,7 +192,7 @@ impl Capture {
     }
 }
 
-impl Drop for Capture {
+impl Drop for WindowsCapture {
     fn drop(&mut self) {
         let _ = self.session.Close();
         let _ = self.pool.Close();
