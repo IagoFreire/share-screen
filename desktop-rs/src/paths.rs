@@ -15,6 +15,8 @@ pub struct Paths {
     pub lol_history: PathBuf,
     /// `{"hidden": bool}`: an admin's "assistir oculto".
     pub player_settings: PathBuf,
+    /// The Transmitir dialog's choices (`broadcast::choice::Choice`).
+    pub broadcast_settings: PathBuf,
 }
 
 impl Paths {
@@ -29,6 +31,7 @@ impl Paths {
             lol_settings: folder.join("lol.json"),
             lol_history: folder.join("lol-history.json"),
             player_settings: folder.join("player.json"),
+            broadcast_settings: folder.join("broadcast.json"),
         })
     }
 }

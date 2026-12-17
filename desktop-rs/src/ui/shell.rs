@@ -3,6 +3,7 @@
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
+use super::going_live::Audience;
 use super::theme::{self, Weight};
 use super::widgets::{
     Icon, initials, paint_avatar, paint_header_shadow, paint_icon, paint_live_badge,
@@ -33,6 +34,10 @@ pub struct ShellModel<'a> {
     pub watching: Option<(&'a str, u8)>,
     /// Who is on screen, for the header ("assistindo …").
     pub watched_name: Option<&'a str>,
+    /// You are live: the button ends it.
+    pub is_live: bool,
+    /// Who watches your live, once the relay said.
+    pub audience: Option<Audience>,
 }
 
 pub enum ShellAction {
@@ -393,6 +398,20 @@ fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, label: &str) -> bool {
     response.clicked()
 }
 
+const PAUSED_TIP: &str =
+    "Sua live não gasta sua internet enquanto ninguém assiste. Volta sozinha quando alguém abrir.";
+
+/// A live nobody watches sends nothing until someone opens it.
+fn live_label(audience: Audience) -> String {
+    if audience.watchers > 0 {
+        format!("Ao vivo · {} assistindo", audience.watchers)
+    } else if audience.video_watchers > 0 {
+        "Ao vivo · só você assistindo".to_owned()
+    } else {
+        "Pausada: ninguém assistindo".to_owned()
+    }
+}
+
 fn show_user_panel(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<ShellAction> {
     ui.painter().rect_filled(rect, 0.0, theme::BG_PANEL);
     let inner = rect.shrink(8.0);
@@ -436,11 +455,12 @@ fn show_user_panel(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<Sh
         theme::TEXT,
         text_width,
     );
-    let status = match model.transmit {
-        Some(place) => format!("Em 🔊 {}", place.name),
-        None => voice_label(model.voice),
+    let status = match (model.audience.filter(|_| model.is_live), model.transmit) {
+        (Some(audience), _) => live_label(audience),
+        (None, Some(place)) => format!("Em 🔊 {}", place.name),
+        (None, None) => voice_label(model.voice),
     };
-    paint_text(
+    let status_rect = paint_text(
         ui,
         pos2(text_left, row.bottom() - 1.0),
         Align2::LEFT_BOTTOM,
@@ -450,30 +470,48 @@ fn show_user_panel(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<Sh
         text_width,
     );
 
+    if model
+        .audience
+        .is_some_and(|a| model.is_live && a.watchers == 0 && a.video_watchers == 0)
+    {
+        ui.interact(
+            status_rect,
+            ui.scope_id().with("live-status"),
+            Sense::hover(),
+        )
+        .on_hover_text(PAUSED_TIP);
+    }
+
     let transmit = Rect::from_min_size(
         pos2(inner.left(), row.bottom() + 8.0),
         vec2(inner.width(), 36.0),
     );
-    let tip = if in_voice {
+    let enabled = in_voice || model.is_live;
+    let label = if model.is_live {
+        "Encerrar transmissão"
+    } else {
         "Transmitir"
+    };
+    let tip = if enabled {
+        label
     } else {
         "Entre em uma sala ou canal de voz para transmitir"
     };
     let response = ui
         .interact(transmit, ui.scope_id().with("transmit"), Sense::click())
         .on_hover_text(tip);
-    let (fill, color) = match (in_voice, response.hovered()) {
-        (false, _) => (theme::BG_RAISED, theme::TEXT_DIM),
-        (true, true) => (theme::BLURPLE_HOVER, Color32::WHITE),
-        (true, false) => (theme::BLURPLE, Color32::WHITE),
+    let (fill, color) = match (enabled, model.is_live, response.hovered()) {
+        (false, _, _) => (theme::BG_RAISED, theme::TEXT_DIM),
+        (true, true, true) => (theme::RED_ACTIVE, Color32::WHITE),
+        (true, true, false) => (theme::RED, Color32::WHITE),
+        (true, false, true) => (theme::BLURPLE_HOVER, Color32::WHITE),
+        (true, false, false) => (theme::BLURPLE, Color32::WHITE),
     };
     ui.painter()
         .rect_filled(transmit, CornerRadius::same(4), fill);
-    let label = ui.painter().layout_no_wrap(
-        "Transmitir".to_owned(),
-        theme::font(14.0, Weight::Semibold),
-        color,
-    );
+    let label =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), theme::font(14.0, Weight::Semibold), color);
     let content = 20.0 + 8.0 + label.size().x;
     let left = transmit.center().x - content / 2.0;
     paint_icon(
@@ -487,7 +525,7 @@ fn show_user_panel(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<Sh
         label,
         color,
     );
-    if in_voice && response.clicked() {
+    if enabled && response.clicked() {
         action = Some(ShellAction::Transmit);
     }
     action

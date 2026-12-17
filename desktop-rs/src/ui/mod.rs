@@ -2,11 +2,15 @@
 //! logged-in layout. Network work runs on the tokio runtime and comes back as `Event`s.
 
 mod chrome;
+mod dialog;
+mod going_live;
 mod login;
 mod player_menus;
 mod shell;
 mod stage;
 mod theme;
+mod transmit;
+mod transmit_settings;
 mod widgets;
 
 use std::sync::{Arc, mpsc};
@@ -27,6 +31,7 @@ use crate::relay::room::{self, Endpoints, RoomConnection, RoomEvent, RoomTarget}
 use crate::relay::voice::{self, VoiceEvent, VoicePoller, VoiceState};
 use crate::server::{Server, origin_candidates};
 use crate::sidebar;
+use going_live::{Broadcasting, Connection, LiveEvent};
 use login::{LoginAction, LoginForm};
 use shell::{ShellAction, ShellModel};
 use stage::StageAction;
@@ -39,6 +44,11 @@ enum Event {
     Room {
         generation: u64,
         event: RoomEvent,
+    },
+    /// About going live attempt number `attempt`.
+    Live {
+        attempt: u64,
+        event: LiveEvent,
     },
 }
 
@@ -72,6 +82,8 @@ struct Session {
     broadcasts: Vec<ActiveBroadcast>,
     selected_guild: Option<Option<String>>,
     was_focused: bool,
+    /// Your own live; dropping it (logging out) ends it.
+    broadcasting: Broadcasting,
 }
 
 impl Session {
@@ -89,6 +101,7 @@ impl Session {
             broadcasts: Vec::new(),
             selected_guild: None,
             was_focused: true,
+            broadcasting: Broadcasting::default(),
         }
     }
 }
@@ -157,6 +170,11 @@ impl JanjaApp {
                 }
                 Event::Voice(VoiceEvent::SessionInvalid) => self.log_out(),
                 Event::Room { generation, event } => self.room_event(generation, event),
+                Event::Live { attempt, event } => {
+                    if let Some(session) = &mut self.session {
+                        session.broadcasting.on_event(attempt, event);
+                    }
+                }
             }
         }
     }
@@ -368,8 +386,15 @@ impl JanjaApp {
                     player.leave();
                 }
             }
-            // Going live (phase 4) and "Conectar celular" (phase 6).
-            ShellAction::Transmit | ShellAction::ConnectPhone => {}
+            ShellAction::Transmit => {
+                if let Some(session) = &mut self.session {
+                    let place = place::transmit_place(&session.voice);
+                    let settings = self.paths.broadcast_settings.clone();
+                    session.broadcasting.transmit_clicked(place, settings);
+                }
+            }
+            // "Conectar celular" (phase 6).
+            ShellAction::ConnectPhone => {}
         }
     }
 
@@ -458,6 +483,8 @@ impl JanjaApp {
             transmit: transmit.as_ref(),
             watching,
             watched_name,
+            is_live: session.broadcasting.is_live(),
+            audience: session.broadcasting.audience(),
         };
         let output = shell::show(ui, rect, &model);
         let mut stage_action = None;
@@ -471,6 +498,27 @@ impl JanjaApp {
         if let Some(action) = stage_action {
             self.stage_action(ui.ctx(), action);
         }
+        self.show_broadcasting(ui.ctx(), rect);
+    }
+
+    /// The Transmitir dialog and the leave question, over the logged-in layout.
+    fn show_broadcasting(&mut self, ctx: &egui::Context, area: Rect) {
+        let (Some(server), Some(session)) = (&self.server, &mut self.session) else {
+            return;
+        };
+        let here = place::transmit_place(&session.voice);
+        let known = session.voice != VoiceState::Unknown;
+        session
+            .broadcasting
+            .where_you_are(here.as_ref().map(|p| p.room_id.as_str()), known);
+        let connection = Connection {
+            runtime: &self.runtime,
+            events: &self.events,
+            url: server.relay_socket_url(),
+            user_id: session.login.user.id.clone(),
+            token: session.login.session.clone(),
+        };
+        session.broadcasting.show(ctx, area, connection);
     }
 
     /// Tela cheia: only the player, over the whole window.

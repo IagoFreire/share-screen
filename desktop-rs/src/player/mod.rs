@@ -7,7 +7,7 @@ pub mod audio;
 mod clock;
 mod color;
 mod extras;
-mod h264;
+pub(crate) mod h264;
 mod receiver;
 mod video;
 pub mod watch;

@@ -1,6 +1,7 @@
 //! The relay's /ws protocol (shared/src/protocol.ts): rooms, broadcasts, frames.
 
 pub mod frame;
+pub mod presenter;
 pub mod room;
 pub mod voice;
 

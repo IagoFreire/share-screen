@@ -44,7 +44,15 @@ isso torna a parte de vídeo viável em Rust.
    até 200%, tela cheia) e "Sair da live".
    - **3b** — ferramentas do player: menu de qualidade, "Na sala", estatísticas
      (Ctrl+Shift+S) e, só para admin, assistir oculto, alerta, encerrar live, ganho e som de app.
-4. **Transmitir** — escolher tela ou janela, capturar, codificar, som do sistema ou de um app.
+4. **Transmitir** — o diálogo "Transmitir" igual ao de hoje (telas e janelas com miniaturas,
+   qualidade, Potato, estimativa de upload, som por app com medidores), captura por Windows
+   Graphics Capture, H.264 por Media Foundation (GPU, com o codificador do Windows de reserva),
+   as versões mais leves (simulcast), som dos apps pelo `audio-helper` em Opus, pausa quando
+   ninguém assiste, "Ao vivo · N assistindo", alertas, aviso de quem abriu, "Encerrar
+   transmissão" e a pergunta ao sair do canal.
+   - **4b** — medir o upload e ajustar a taxa sozinho, som do computador inteiro quando o
+     `audio-helper` não estiver lá, e a prévia da própria live.
 5. **Voz** — as salas de voz do app (lista, entrar, lives delas), entrar no canal, microfone, sensibilidade, volume por pessoa, dispositivos.
-6. **Acabamento** — bandeja, uma instância só, links `janja://`, notificações, atualização
+6. **Acabamento** — bandeja, uma instância só, links `janja://`, notificações (entre elas
+   "Sua transmissão parou" e "Alguém bateu na porta"), atualização
    pelo GitHub, enquete, "Conectar celular" (o botão já está lá), instalador.
