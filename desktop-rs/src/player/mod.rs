@@ -2,9 +2,11 @@
 //! picture and sound, and the controls' state. Media frames reach the decoders through
 //! `MediaRouter` straight from the network thread; everything else runs on the window's.
 
+pub mod admin;
 pub mod audio;
 mod clock;
 mod color;
+mod extras;
 mod h264;
 mod receiver;
 mod video;
@@ -19,8 +21,11 @@ use serde_json::{Value, json};
 use crate::relay::ActiveBroadcast;
 use crate::relay::frame::Frame;
 use crate::relay::room::{ControlSender, RoomEvent, RoomTarget};
+use admin::ReceiverStats;
 use audio::{AudioFeeder, AudioPipeline};
 use clock::{MediaClock, mono_us};
+use extras::Extras;
+pub use extras::HiddenWatch;
 use receiver::{Media, Receiver};
 use video::{Chunk, Hooks, VideoFeeder, VideoPipeline};
 use watch::{IdleButton, Watch, request_keyframe};
@@ -104,6 +109,13 @@ impl MediaRouter {
         }
     }
 
+    fn receiver_stats(&self) -> ReceiverStats {
+        self.route
+            .lock()
+            .map(|route| route.receiver.stats())
+            .unwrap_or_default()
+    }
+
     fn update(&self, change: impl FnOnce(&mut Route)) {
         if let Ok(mut route) = self.route.lock() {
             change(&mut route);
@@ -126,6 +138,7 @@ pub struct Player {
     volume: f32,
     volume_before_mute: f32,
     live_cooldown_until: Option<Instant>,
+    extras: Extras,
 }
 
 impl Player {
@@ -134,6 +147,7 @@ impl Player {
         user_id: &str,
         control: ControlSender,
         router: Arc<MediaRouter>,
+        hidden: HiddenWatch,
     ) -> Self {
         let clock = Arc::new(MediaClock::default());
         let control_for_router = control.clone();
@@ -156,6 +170,7 @@ impl Player {
             volume: 1.0,
             volume_before_mute: 1.0,
             live_cooldown_until: None,
+            extras: Extras::new(hidden),
         }
     }
 
@@ -167,7 +182,8 @@ impl Player {
 
     /// The room's news; the player redraws from its state.
     pub fn on_event(&mut self, event: &RoomEvent) {
-        let messages = match event {
+        let extra = self.extras_on_event(event);
+        let mut messages = match event {
             RoomEvent::Joined {
                 is_admin,
                 viewer_count,
@@ -188,6 +204,7 @@ impl Player {
             }
             _ => Vec::new(),
         };
+        messages.extend(extra);
         self.send(messages);
         self.sync();
     }
@@ -310,6 +327,7 @@ impl Player {
             self.audio_channels = None;
             self.picture = None;
             self.clock.reset();
+            self.extras.live_changed();
             self.playing = slot;
             self.router.update(|route| {
                 route.watching = slot;

@@ -53,6 +53,39 @@ pub struct StreamInfo {
     pub paused: bool,
     /// An admin's extra loudness for everyone (1 = as sent).
     pub gain: Option<f32>,
+    /// Simulcast versions on offer; absent for single-version senders (the browser tab).
+    pub layers: Option<Vec<LayerInfo>>,
+}
+
+/// One simulcast version of a broadcast; layer 0 is the best (`LayerInfo`).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct LayerInfo {
+    pub layer: u8,
+    pub height: u32,
+    pub framerate: u32,
+}
+
+/// One person in the room, for the viewer list (`RoomViewer`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomViewer {
+    pub user_id: Option<String>,
+    pub name: Option<String>,
+    /// The broadcast they receive; none when they watch nothing.
+    pub slot: Option<u8>,
+}
+
+/// What a desktop presenter's per-app audio captures (`AppAudioStatus`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AppAudioStatus {
+    pub apps: Vec<AppAudio>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AppAudio {
+    pub exe: String,
+    /// ok, covered, quiet, muted, silent, failed or disabled (`AppAudioState`).
+    pub state: String,
 }
 
 /// `VOICE_LIVE_ROOM_PREFIX` (shared/src/voice.ts): a desktop voice room's lives.

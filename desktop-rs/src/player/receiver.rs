@@ -4,6 +4,7 @@
 //! a keyframe, which is asked for), and notices frames queuing up on the way (congestion,
 //! reported so "auto" quality steps down).
 
+use super::admin::ReceiverStats;
 use super::clock::MinWindow;
 use crate::relay::frame::{Frame, FrameType};
 
@@ -42,6 +43,10 @@ pub struct Receiver {
     last_congestion_report: Option<i64>,
     trip: MinWindow,
     late_since: Option<i64>,
+    /// For "Estatísticas", since the live was picked.
+    queued_us: Option<i64>,
+    gaps: u32,
+    congestion_reports: u32,
 }
 
 fn timestamp_us(frame: &Frame<'_>) -> i64 {
@@ -73,6 +78,9 @@ impl Receiver {
             self.last_video_clock = None;
             self.trip.clear();
             self.late_since = None;
+            self.queued_us = None;
+            self.gaps = 0;
+            self.congestion_reports = 0;
         }
         let timestamp_us = timestamp_us(frame);
         match frame.kind {
@@ -89,6 +97,7 @@ impl Receiver {
                         .last_video_clock
                         .is_some_and(|last| frame.clock != last.wrapping_add(1));
                 if lost_before {
+                    self.gaps += 1;
                     requests.keyframe = due(
                         &mut self.last_keyframe_request,
                         now_us,
@@ -102,6 +111,9 @@ impl Receiver {
                         now_us,
                         CONGESTION_REPORT_EVERY_US,
                     );
+                if requests.congestion {
+                    self.congestion_reports += 1;
+                }
                 let media = Media::Video {
                     key_frame: frame.key_frame,
                     timestamp_us,
@@ -123,9 +135,18 @@ impl Receiver {
         )
     }
 
+    pub fn stats(&self) -> ReceiverStats {
+        ReceiverStats {
+            queue_delay_ms: self.queued_us.map(|us| us as f32 / 1000.0),
+            gaps: self.gaps,
+            congestion_reports: self.congestion_reports,
+        }
+    }
+
     fn congested(&mut self, timestamp_us: i64, now_us: i64) -> bool {
         let trip = now_us - timestamp_us;
         let queued = trip - self.trip.observe(trip, now_us);
+        self.queued_us = Some(queued);
         if queued <= CONGESTION_DELAY_US {
             self.late_since = None;
             return false;

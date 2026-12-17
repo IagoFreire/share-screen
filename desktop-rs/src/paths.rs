@@ -13,6 +13,8 @@ pub struct Paths {
     pub lol_settings: PathBuf,
     /// The last account's match history, for the phone while the League client is closed.
     pub lol_history: PathBuf,
+    /// `{"hidden": bool}`: an admin's "assistir oculto".
+    pub player_settings: PathBuf,
 }
 
 impl Paths {
@@ -26,6 +28,7 @@ impl Paths {
             session: folder.join("session.bin"),
             lol_settings: folder.join("lol.json"),
             lol_history: folder.join("lol-history.json"),
+            player_settings: folder.join("player.json"),
         })
     }
 }

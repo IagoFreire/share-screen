@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+use super::admin::AudioStats;
 use super::clock::{LEAD_US, MediaClock};
 
 /// Opus always decodes at 48 kHz here; the device's own rate is reached by resampling.
@@ -30,6 +31,11 @@ pub struct PcmQueue {
     playing: bool,
     /// Fraction of a frame already played, for resampling.
     position: f64,
+    /// For "Estatísticas": times it ran dry, times it skipped back to live, and the
+    /// loudest sample of the last block played.
+    underruns: u32,
+    catch_ups: u32,
+    peak: f32,
 }
 
 fn frames_to_us(frames: usize) -> i64 {
@@ -48,6 +54,18 @@ impl PcmQueue {
             head_us: 0,
             playing: false,
             position: 0.0,
+            underruns: 0,
+            catch_ups: 0,
+            peak: 0.0,
+        }
+    }
+
+    pub fn stats(&self) -> AudioStats {
+        AudioStats {
+            peak_db: 20.0 * self.peak.max(1e-30).log10(),
+            lead_ms: self.queued_us() as f32 / 1000.0,
+            underruns: self.underruns,
+            catch_ups: self.catch_ups,
         }
     }
 
@@ -69,6 +87,7 @@ impl PcmQueue {
             // Fell behind (a stall, a sleeping device): skip ahead rather than lag.
             let excess = self.frames() - us_to_frames(LEAD_US);
             self.drop_frames(excess);
+            self.catch_ups += 1;
         }
     }
 
@@ -102,6 +121,7 @@ impl PcmQueue {
             if index + 1 >= self.frames() {
                 // Ran dry: wait for a full queue again instead of stuttering.
                 self.playing = false;
+                self.underruns += 1;
                 break;
             }
             let fraction = (self.position - index as f64) as f32;
@@ -113,6 +133,7 @@ impl PcmQueue {
             }
             self.position += step;
         }
+        self.peak = out.iter().fold(0.0, |peak, sample| peak.max(sample.abs()));
         let played = self.position as usize;
         self.drop_frames(played);
         self.position -= played as f64;
@@ -184,6 +205,10 @@ impl AudioPipeline {
 
     pub fn set_gain(&self, gain: f32) {
         self.levels.gain.store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn stats(&self) -> Option<AudioStats> {
+        self.queue.lock().ok().map(|queue| queue.stats())
     }
 }
 

@@ -3,6 +3,7 @@
 //! the player as they arrive, and send the player's control messages.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -13,7 +14,7 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::frame::{Frame, FrameType, decode, decode_control, encode_control};
-use super::{ActiveBroadcast, StreamInfo};
+use super::{ActiveBroadcast, AppAudioStatus, RoomViewer, StreamInfo};
 
 /// How often the broadcast list is refreshed (`BROADCASTS_POLL_INTERVAL_MS`).
 const BROADCASTS_POLL: Duration = Duration::from_secs(5);
@@ -40,6 +41,15 @@ pub enum RoomEvent {
     ViewingPaused,
     ViewingResumed,
     Broadcasts(Vec<ActiveBroadcast>),
+    /// Who is in the room, answering `request-viewers`.
+    Viewers(Vec<RoomViewer>),
+    /// What a desktop live's per-app audio captures (admins only).
+    AudioStatus {
+        slot: u8,
+        status: Option<AppAudioStatus>,
+    },
+    /// The simulcast version the relay now sends.
+    LayerChanged(u8),
     RoomFull,
     /// The relay will not let this user in (not an admin, not in that channel…).
     Refused(String),
@@ -93,6 +103,8 @@ pub struct Endpoints {
     pub url: String,
     pub user_id: String,
     pub token: String,
+    /// An admin's "assistir oculto", sent with every join so they are never counted.
+    pub hidden: Arc<AtomicBool>,
 }
 
 struct Session {
@@ -157,6 +169,16 @@ pub fn interpret(message: &Value) -> Option<RoomEvent> {
         "viewing-paused" => Some(RoomEvent::ViewingPaused),
         "viewing-resumed" => Some(RoomEvent::ViewingResumed),
         "room-full" => Some(RoomEvent::RoomFull),
+        "viewers" => Some(RoomEvent::Viewers(
+            serde_json::from_value(message["viewers"].clone()).ok()?,
+        )),
+        "audio-status" => Some(RoomEvent::AudioStatus {
+            slot: u8::try_from(message["slot"].as_u64()?).ok()?,
+            status: serde_json::from_value(message["status"].clone()).ok()?,
+        }),
+        "layer-changed" => Some(RoomEvent::LayerChanged(
+            u8::try_from(message["layer"].as_u64()?).ok()?,
+        )),
         "active-broadcasts" => {
             let broadcasts = serde_json::from_value(message["broadcasts"].clone()).ok()?;
             Some(RoomEvent::Broadcasts(broadcasts))
@@ -194,6 +216,7 @@ impl Session {
             "guildId": self.target.guild_id,
             "session": self.endpoints.token,
             "watchNothing": true,
+            "hidden": self.endpoints.hidden.load(Ordering::Relaxed),
         })
     }
 
@@ -296,8 +319,25 @@ mod tests {
             Some(RoomEvent::ViewerCount(2))
         );
         assert_eq!(
-            interpret(&json!({"kind": "layer-changed", "layer": 1})),
-            None
+            interpret(&json!({"kind": "layer-changed", "layer": 1, "auto": true})),
+            Some(RoomEvent::LayerChanged(1))
+        );
+        assert_eq!(
+            interpret(
+                &json!({"kind": "viewers", "viewers": [{"userId": "9", "name": null, "slot": 0}]})
+            ),
+            Some(RoomEvent::Viewers(vec![RoomViewer {
+                user_id: Some("9".to_owned()),
+                name: None,
+                slot: Some(0),
+            }]))
+        );
+        assert_eq!(
+            interpret(&json!({"kind": "audio-status", "slot": 2, "status": null})),
+            Some(RoomEvent::AudioStatus {
+                slot: 2,
+                status: None
+            })
         );
     }
 

@@ -7,8 +7,9 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use super::admin::VideoStats;
 use super::clock::{MediaClock, mono_us};
 use super::h264::{H264Decoder, Picture};
 
@@ -48,6 +49,54 @@ pub struct Hooks {
 #[derive(Default)]
 struct Shared {
     picture: Mutex<Option<Picture>>,
+    counters: Mutex<Counters>,
+}
+
+/// Running totals for "Estatísticas"; the frame rates come from two readings apart.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Counters {
+    pub received: u64,
+    pub shown: u64,
+    pub held: u32,
+    pub dropped: u32,
+    pub decode_lag_ms: f32,
+    pub overloads: u32,
+    pub catch_ups: u32,
+    pub waiting_for_keyframe: bool,
+    pub resolution: Option<(usize, usize)>,
+    pub errors: u32,
+}
+
+impl Counters {
+    /// The rates between an earlier reading and this one.
+    pub fn stats(&self, earlier: Option<(Counters, Instant)>, now: Instant) -> VideoStats {
+        let rate = |now_count: u64, then_count: u64, then: Instant| {
+            let seconds = now.duration_since(then).as_secs_f32();
+            if seconds > 0.0 {
+                now_count.saturating_sub(then_count) as f32 / seconds
+            } else {
+                0.0
+            }
+        };
+        let (shown_fps, received_fps) = earlier.map_or((0.0, 0.0), |(then, at)| {
+            (
+                rate(self.shown, then.shown, at),
+                rate(self.received, then.received, at),
+            )
+        });
+        VideoStats {
+            shown_fps,
+            received_fps,
+            buffered_chunks: self.held,
+            dropped_frames: self.dropped,
+            decode_lag_ms: self.decode_lag_ms,
+            overloads: self.overloads,
+            catch_ups: self.catch_ups,
+            waiting_for_keyframe: self.waiting_for_keyframe,
+            resolution: self.resolution,
+            decoder_errors: self.errors,
+        }
+    }
 }
 
 pub struct VideoPipeline {
@@ -89,6 +138,14 @@ impl VideoPipeline {
         if let Some(sender) = &self.sender {
             let _ = sender.send(Input::Restart);
         }
+    }
+
+    pub fn counters(&self) -> Counters {
+        self.shared
+            .counters
+            .lock()
+            .map(|counters| *counters)
+            .unwrap_or_default()
     }
 
     /// The newest decoded picture, if one arrived since the last call.
@@ -158,7 +215,17 @@ impl Worker {
         (self.hooks.keyframe_needed)();
     }
 
+    fn count(&self, change: impl FnOnce(&mut Counters)) {
+        if let Ok(mut counters) = self.shared.counters.lock() {
+            change(&mut counters);
+            counters.held = self.held.len() as u32;
+            counters.waiting_for_keyframe = self.awaiting_keyframe;
+        }
+    }
+
     fn start_over(&mut self, decoder: &mut H264Decoder) {
+        let dropped = self.held.len() as u32;
+        self.count(|c| c.dropped += dropped);
         self.held.clear();
         decoder.flush();
         self.awaiting_keyframe = true;
@@ -166,6 +233,7 @@ impl Worker {
     }
 
     fn hold(&mut self, chunk: Chunk, decoder: &mut H264Decoder) {
+        self.count(|c| c.received += 1);
         if chunk.lost_before && !self.awaiting_keyframe {
             // Every delta after a lost one would decode into corruption.
             self.held.clear();
@@ -185,8 +253,10 @@ impl Worker {
             _ => 0,
         };
         if span > MAX_SPAN_US {
+            self.count(|c| c.catch_ups += 1);
             self.start_over(decoder);
         }
+        self.count(|_| {});
     }
 
     fn decode_due(&mut self, decoder: &mut H264Decoder) {
@@ -197,15 +267,21 @@ impl Worker {
             }
             if now.is_some_and(|now| now - front.timestamp_us > MAX_LATE_US) {
                 (self.hooks.overloaded)();
+                self.count(|c| c.overloads += 1);
                 self.start_over(decoder);
                 return;
             }
             let Some(chunk) = self.held.pop_front() else {
                 return;
             };
-            match decoder.decode(&chunk.data, chunk.timestamp_us) {
+            let started = Instant::now();
+            let decoded = decoder.decode(&chunk.data, chunk.timestamp_us);
+            let lag = started.elapsed().as_secs_f32() * 1000.0;
+            self.count(|c| c.decode_lag_ms = lag);
+            match decoded {
                 Ok(pictures) => self.show(pictures),
                 Err(error) => {
+                    self.count(|c| c.errors += 1);
                     eprintln!("janja: erro ao decodificar vídeo: {error:#}");
                     self.start_over(decoder);
                     return;
@@ -218,6 +294,11 @@ impl Worker {
         let Some(newest) = pictures.into_iter().last() else {
             return;
         };
+        let size = (newest.width, newest.height);
+        self.count(|c| {
+            c.shown += 1;
+            c.resolution = Some(size);
+        });
         if let Ok(mut slot) = self.shared.picture.lock() {
             *slot = Some(newest);
         }

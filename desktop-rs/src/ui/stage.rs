@@ -9,6 +9,7 @@ use eframe::egui::{
     vec2,
 };
 
+use super::player_menus::{self, Anchors, Menu};
 use super::theme::{self, Weight};
 use super::widgets::{Icon, paint_icon, paint_paragraph, paint_text};
 use crate::player::Player;
@@ -16,15 +17,18 @@ use crate::player::audio::MAX_VOLUME;
 use crate::player::watch::Idle;
 
 /// `--player-text`, `--player-tile`, `--player-off` (premultiplied).
-const PLAYER_TEXT: Color32 = Color32::from_rgb(0xdb, 0xde, 0xe1);
-const TILE: Color32 = Color32::from_rgba_premultiplied(18, 19, 20, 153);
+pub(super) const PLAYER_TEXT: Color32 = Color32::from_rgb(0xdb, 0xde, 0xe1);
+pub(super) const TILE: Color32 = Color32::from_rgba_premultiplied(18, 19, 20, 153);
 const TILE_HOVER: Color32 = Color32::from_rgba_premultiplied(45, 47, 51, 217);
 const OFF: Color32 = Color32::from_rgba_premultiplied(63, 16, 17, 66);
-const PRESSED: Color32 = Color32::from_rgb(0x38, 0x3a, 0x40);
+pub(super) const PRESSED: Color32 = Color32::from_rgb(0x38, 0x3a, 0x40);
+/// `.icon-btn.is-active`: rgba(88, 101, 242, .3) and #c9cdfb.
+const ACTIVE: Color32 = Color32::from_rgba_premultiplied(26, 30, 73, 77);
+const ACTIVE_TEXT: Color32 = Color32::from_rgb(0xc9, 0xcd, 0xfb);
 const IDLE_ICON: Color32 = Color32::from_rgb(0x4e, 0x50, 0x58);
 
-const BUTTON: egui::Vec2 = egui::Vec2::new(34.0, 32.0);
-const GAP: f32 = 4.0;
+pub(super) const BUTTON: egui::Vec2 = egui::Vec2::new(34.0, 32.0);
+pub(super) const GAP: f32 = 4.0;
 const SLIDER_WIDTH: f32 = 88.0;
 
 pub enum StageAction {
@@ -58,6 +62,9 @@ pub fn show(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
         );
     }
 
+    if player_menus::stats_shortcut(ui) {
+        player.toggle_stats();
+    }
     if player.loading() {
         loading(ui, rect);
     }
@@ -69,6 +76,7 @@ pub fn show(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
             player.press_idle_button(button);
         }
     }
+    player_menus::stats_panel(ui, rect, player);
     controls(ui, rect, player, fullscreen)
 }
 
@@ -246,9 +254,11 @@ fn idle_button(ui: &mut Ui, rect: Rect, subtitle: &str, label: &str) -> bool {
 fn controls(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> Option<StageAction> {
     let zone_height = (rect.height() * 0.28).max(90.0).min(rect.height());
     let zone = Rect::from_min_max(pos2(rect.left(), rect.bottom() - zone_height), rect.max);
+    // A panel open keeps the bar up, or reaching for its far edge would fade both.
     let hovering = ui
         .input(|input| input.pointer.hover_pos())
-        .is_some_and(|pos| zone.contains(pos));
+        .is_some_and(|pos| zone.contains(pos))
+        || player_menus::open_menu(ui.ctx()) != Menu::None;
     let shown = ui
         .ctx()
         .animate_bool_with_time(ui.scope_id().with("controls"), hovering, 0.18);
@@ -281,6 +291,7 @@ fn controls(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
         action = Some(StageAction::ToggleFullscreen);
     }
     volume_group(ui, &mut row, player);
+    let mut anchors = Anchors::default();
 
     let video_off = player.watch.video_disabled;
     let video_available = !player.watch.paused_here && player.watch.is_watching();
@@ -297,6 +308,7 @@ fn controls(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
     if row.button(ui, "video", icon, tip, look) {
         player.toggle_video();
     }
+    player_menus::admin_buttons(ui, &mut row, player, &mut anchors);
     if player.shows_live_button() {
         let look = if player.can_jump_to_live() {
             ButtonLook::Plain
@@ -308,13 +320,15 @@ fn controls(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
             player.jump_to_live();
         }
     }
+    player_menus::text_buttons(ui, &mut row, player, &mut anchors);
 
     let status_left = bar.left() + 16.0 + 4.0;
-    let max_width = *row.right - 8.0 - status_left;
+    let max_width = *row.right - 8.0 - status_left - GAP - BUTTON.x;
     let status = player.watch.status_text();
     let font = theme::font(13.0, Weight::Regular);
+    let mut status_right = status_left;
     for (offset, color) in [(1.0, Color32::from_black_alpha(153)), (0.0, PLAYER_TEXT)] {
-        paint_text(
+        let shown = paint_text(
             ui,
             pos2(status_left, row_center + offset),
             Align2::LEFT_CENTER,
@@ -323,7 +337,10 @@ fn controls(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
             color,
             max_width,
         );
+        status_right = shown.right();
     }
+    player_menus::viewers_button(ui, status_right + GAP, row_center, player, &mut anchors);
+    player_menus::show_open_menu(ui, player, &anchors);
     action
 }
 
@@ -346,8 +363,12 @@ fn bar_background(ui: &Ui, bar: Rect, clip: Rect, shown: f32) {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum ButtonLook {
+pub(super) enum ButtonLook {
     Plain,
+    /// `.is-danger`: ending someone's live, red until hovered.
+    Danger,
+    /// `.is-active`: its list is open.
+    Active,
     /// `.is-off`: switched off, in the muted-mic red.
     Off,
     Disabled,
@@ -358,13 +379,13 @@ enum ButtonLook {
 }
 
 /// Buttons placed right to left along the bar.
-struct Row<'a> {
-    right: &'a mut f32,
-    center_y: f32,
+pub(super) struct Row<'a> {
+    pub(super) right: &'a mut f32,
+    pub(super) center_y: f32,
 }
 
 impl Row<'_> {
-    fn take(&mut self, width: f32) -> Rect {
+    pub(super) fn take(&mut self, width: f32) -> Rect {
         let rect = Rect::from_min_size(
             pos2(*self.right - width, self.center_y - BUTTON.y / 2.0),
             vec2(width, BUTTON.y),
@@ -373,9 +394,28 @@ impl Row<'_> {
         rect
     }
 
-    fn button(&mut self, ui: &mut Ui, id: &str, icon: Icon, tip: &str, look: ButtonLook) -> bool {
+    pub(super) fn button(
+        &mut self,
+        ui: &mut Ui,
+        id: &str,
+        icon: Icon,
+        tip: &str,
+        look: ButtonLook,
+    ) -> bool {
+        self.button_rect(ui, id, icon, tip, look).1
+    }
+
+    /// Like `button`, also saying where it went (a panel hangs from it).
+    pub(super) fn button_rect(
+        &mut self,
+        ui: &mut Ui,
+        id: &str,
+        icon: Icon,
+        tip: &str,
+        look: ButtonLook,
+    ) -> (Rect, bool) {
         let rect = self.take(BUTTON.x);
-        icon_button(ui, rect, id, icon, tip, look)
+        (rect, icon_button(ui, rect, id, icon, tip, look))
     }
 }
 
@@ -399,8 +439,14 @@ fn icon_button(ui: &mut Ui, rect: Rect, id: &str, icon: Icon, tip: &str, look: B
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    let danger = look == ButtonLook::Danger;
+    let active = look == ButtonLook::Active;
     let fill = if bare {
         Color32::TRANSPARENT
+    } else if active {
+        ACTIVE
+    } else if danger && hovered {
+        theme::RED
     } else if pressed {
         PRESSED
     } else if hovered {
@@ -410,7 +456,11 @@ fn icon_button(ui: &mut Ui, rect: Rect, id: &str, icon: Icon, tip: &str, look: B
     } else {
         TILE
     };
-    let color = if off {
+    let color = if active {
+        ACTIVE_TEXT
+    } else if danger && hovered {
+        Color32::WHITE
+    } else if off || danger {
         theme::RED
     } else if hovered {
         theme::TEXT

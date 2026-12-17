@@ -61,7 +61,7 @@ impl IdleButton {
 
 #[derive(Default)]
 pub struct Watch {
-    user_id: String,
+    pub(super) user_id: String,
     pub streams: Vec<StreamInfo>,
     pub selected: Option<u8>,
     has_left: bool,
@@ -329,6 +329,7 @@ mod tests {
             audio: None,
             paused: false,
             gain: None,
+            layers: None,
         }
     }
 

@@ -3,6 +3,7 @@
 
 mod chrome;
 mod login;
+mod player_menus;
 mod shell;
 mod stage;
 mod theme;
@@ -20,7 +21,7 @@ use crate::auth::store::SessionStore;
 use crate::lol::bridge::{self, BridgeConfig, BridgeHandle, Control};
 use crate::paths::Paths;
 use crate::place::{self, LivePlace, PlaceKind};
-use crate::player::{MediaRouter, Player};
+use crate::player::{HiddenWatch, MediaRouter, Player};
 use crate::relay::ActiveBroadcast;
 use crate::relay::room::{self, Endpoints, RoomConnection, RoomEvent, RoomTarget};
 use crate::relay::voice::{self, VoiceEvent, VoicePoller, VoiceState};
@@ -104,6 +105,8 @@ pub struct JanjaApp {
     form: LoginForm,
     /// The player fills the whole window.
     fullscreen: bool,
+    /// An admin's "assistir oculto", remembered between runs.
+    hidden: HiddenWatch,
     /// Waiting for the browser; sending on it (or dropping it) gives up.
     discord_cancel: Option<oneshot::Sender<()>>,
 }
@@ -113,6 +116,7 @@ impl JanjaApp {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
         let store = SessionStore::new(paths.session.clone());
+        let hidden = HiddenWatch::load(paths.player_settings.clone());
         let (sender, receiver) = mpsc::channel();
         let events = Events {
             sender,
@@ -135,6 +139,7 @@ impl JanjaApp {
             bridge: None,
             form: LoginForm::default(),
             fullscreen: false,
+            hidden,
             discord_cancel: None,
         }
     }
@@ -240,6 +245,7 @@ impl JanjaApp {
                     url: server.relay_socket_url(),
                     user_id: session.login.user.id.clone(),
                     token: session.login.session.clone(),
+                    hidden: self.hidden.flag(),
                 },
                 RoomTarget {
                     room_id: place.room_id.clone(),
@@ -253,6 +259,7 @@ impl JanjaApp {
                 &session.login.user.id,
                 connection.control(),
                 router,
+                self.hidden.clone(),
             ));
             session.room = Some(connection);
             session.player_room = Some(place.room_id.clone());
@@ -291,6 +298,9 @@ impl JanjaApp {
             | RoomEvent::ViewerCount(_)
             | RoomEvent::ViewingPaused
             | RoomEvent::ViewingResumed
+            | RoomEvent::Viewers(_)
+            | RoomEvent::AudioStatus { .. }
+            | RoomEvent::LayerChanged(_)
             | RoomEvent::Disconnected => {}
         }
     }
