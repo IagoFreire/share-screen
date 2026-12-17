@@ -49,14 +49,25 @@ pub struct WhatsNew {
     path: PathBuf,
 }
 
-/// Whether this start follows an update with notes to show.
+/// The newest notes, if this start is the first since they came: after an update from a
+/// version older than them, or replacing the Electron app (which kept no record).
 fn should_show(seen: Option<&str>, came_from_electron: bool) -> Option<&'static Notes> {
-    let notes = NOTES.iter().find(|notes| notes.version == VERSION)?;
+    let notes = NOTES.first()?;
     let updated = match seen {
-        Some(seen) => seen != VERSION,
+        Some(seen) => older(seen, notes.version),
         None => came_from_electron,
     };
     updated.then_some(notes)
+}
+
+fn older(seen: &str, version: &str) -> bool {
+    match (
+        semver::Version::parse(seen),
+        semver::Version::parse(version),
+    ) {
+        (Ok(seen), Ok(version)) => seen < version,
+        _ => false,
+    }
 }
 
 impl WhatsNew {
@@ -171,6 +182,12 @@ mod tests {
     #[test]
     fn an_update_shows_them_once() {
         assert!(should_show(Some("0.17.0"), false).is_some());
+        assert!(should_show(Some(NOTES[0].version), false).is_none());
+    }
+
+    #[test]
+    fn a_later_fix_does_not_show_the_same_notes_again() {
         assert!(should_show(Some(VERSION), false).is_none());
+        assert!(should_show(Some("1.0.0"), true).is_none());
     }
 }
