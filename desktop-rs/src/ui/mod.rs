@@ -13,6 +13,7 @@ mod theme;
 mod transmit;
 mod transmit_settings;
 mod update_control;
+mod video_paint;
 mod voice_panel;
 mod voice_rooms;
 mod vote_poll;
@@ -192,6 +193,9 @@ impl JanjaApp {
         args: &[String],
     ) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        if let Some(render_state) = &cc.wgpu_render_state {
+            video_paint::install(render_state);
+        }
         launches.attach(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
         let store = SessionStore::new(paths.session.clone());

@@ -15,7 +15,7 @@ pub mod watch;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use eframe::egui;
 use serde_json::{Value, json};
 
 use crate::relay::ActiveBroadcast;
@@ -41,6 +41,14 @@ struct Route {
     audio: Option<AudioFeeder>,
     clock: Option<Arc<MediaClock>>,
     control: Option<ControlSender>,
+}
+
+/// The picture the stage draws this frame.
+pub struct Shown {
+    pub width: usize,
+    pub height: usize,
+    /// Set when the picture is new: its planes, for the graphics card.
+    pub upload: Option<Arc<h264::Picture>>,
 }
 
 /// Hands each media frame of the watched live to its decoder, on the network thread.
@@ -134,7 +142,8 @@ pub struct Player {
     video: Option<VideoPipeline>,
     audio: Option<AudioPipeline>,
     audio_channels: Option<u8>,
-    picture: Option<TextureHandle>,
+    /// The size of the picture on the graphics card, once one has gone up.
+    picture_size: Option<(usize, usize)>,
     volume: f32,
     volume_before_mute: f32,
     live_cooldown_until: Option<Instant>,
@@ -166,7 +175,7 @@ impl Player {
             video: None,
             audio: None,
             audio_channels: None,
-            picture: None,
+            picture_size: None,
             volume: 1.0,
             volume_before_mute: 1.0,
             live_cooldown_until: None,
@@ -296,25 +305,22 @@ impl Player {
 
     /// A live is opening and its first picture hasn't arrived ("Carregando a live…").
     pub fn loading(&self) -> bool {
-        self.video.is_some() && self.picture.is_none() && self.watch.idle().is_none()
+        self.video.is_some() && self.picture_size.is_none() && self.watch.idle().is_none()
     }
 
-    /// The newest picture, uploaded to the GPU.
-    pub fn picture(&mut self) -> Option<&TextureHandle> {
-        if let Some(picture) = self.video.as_ref().and_then(VideoPipeline::take_picture) {
-            let image =
-                ColorImage::from_rgba_unmultiplied([picture.width, picture.height], &picture.rgba);
-            match &mut self.picture {
-                Some(texture) => texture.set(image, TextureOptions::LINEAR),
-                None => {
-                    let texture =
-                        self.ctx
-                            .load_texture("live-picture", image, TextureOptions::LINEAR);
-                    self.picture = Some(texture);
-                }
-            }
+    /// The picture to draw: its size, and its planes when a new one decoded since the last
+    /// call (they go to the graphics card once, see `ui/video_paint.rs`).
+    pub fn picture(&mut self) -> Option<Shown> {
+        let upload = self.video.as_ref().and_then(VideoPipeline::take_picture);
+        if let Some(picture) = &upload {
+            self.picture_size = Some((picture.width, picture.height));
         }
-        self.picture.as_ref()
+        let (width, height) = self.picture_size?;
+        Some(Shown {
+            width,
+            height,
+            upload: upload.map(Arc::new),
+        })
     }
 
     /// Builds or tears down the decoders to match what is watched.
@@ -325,7 +331,7 @@ impl Player {
             self.video = None;
             self.audio = None;
             self.audio_channels = None;
-            self.picture = None;
+            self.picture_size = None;
             self.clock.reset();
             self.extras.live_changed();
             self.playing = slot;
@@ -355,7 +361,7 @@ impl Player {
         }
         if !wanted {
             self.video = None;
-            self.picture = None;
+            self.picture_size = None;
             self.router.update(|route| route.video = None);
             return;
         }

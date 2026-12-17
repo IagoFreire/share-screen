@@ -1,7 +1,9 @@
-//! NV12 (what the decoder outputs) to RGBA (what egui draws), BT.709 limited range: the
-//! colour space hardware encoders tag HD screen captures with.
+//! NV12, what the decoder outputs: a full-size plane of luma, then a half-size plane of
+//! interleaved U/V. The planes go to the graphics card as they are and become colour
+//! there (`ui/video_paint.rs`, BT.709 limited range); here they only lose the padding the
+//! decoder leaves at the end of each row.
 
-/// One NV12 picture: a full-size luma plane, then a half-size plane of interleaved U/V.
+/// One NV12 picture as the decoder lays it out.
 pub struct Nv12<'a> {
     pub width: usize,
     pub height: usize,
@@ -11,96 +13,48 @@ pub struct Nv12<'a> {
     pub chroma: &'a [u8],
 }
 
-/// Rows converted per worker; a 1080p picture splits across a handful of threads.
-const ROWS_PER_BAND: usize = 128;
-
-pub fn nv12_to_rgba(picture: &Nv12) -> Vec<u8> {
-    let row_bytes = picture.width * 4;
-    let mut rgba = vec![0u8; row_bytes * picture.height];
-    std::thread::scope(|scope| {
-        for (band, rows) in rgba.chunks_mut(row_bytes * ROWS_PER_BAND).enumerate() {
-            scope.spawn(move || {
-                let first_row = band * ROWS_PER_BAND;
-                for (offset, out) in rows.chunks_exact_mut(row_bytes).enumerate() {
-                    convert_row(picture, first_row + offset, out);
-                }
-            });
-        }
-    });
-    rgba
+/// Bytes in one row of the U/V plane: a U and a V for every two pixels.
+pub fn chroma_row_bytes(width: usize) -> usize {
+    width.div_ceil(2) * 2
 }
 
-fn convert_row(picture: &Nv12, row: usize, out: &mut [u8]) {
-    let luma = &picture.luma[row * picture.pitch..];
-    let chroma = &picture.chroma[(row / 2) * picture.pitch..];
-    for (x, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let y = i32::from(luma[x]);
-        let u = i32::from(chroma[x & !1]);
-        let v = i32::from(chroma[(x & !1) + 1]);
-        let [r, g, b] = bt709(y, u, v);
-        pixel.copy_from_slice(&[r, g, b, 255]);
+/// The planes packed row after row, `width` bytes of luma and `chroma_row_bytes` of U/V.
+pub fn pack(picture: &Nv12) -> (Vec<u8>, Vec<u8>) {
+    let chroma_width = chroma_row_bytes(picture.width);
+    let chroma_rows = picture.height.div_ceil(2);
+    let mut luma = Vec::with_capacity(picture.width * picture.height);
+    for row in picture.luma.chunks(picture.pitch).take(picture.height) {
+        luma.extend_from_slice(&row[..picture.width]);
     }
-}
-
-/// Fixed point (×1024) BT.709, limited range.
-fn bt709(y: i32, u: i32, v: i32) -> [u8; 3] {
-    let c = (y - 16) * 1192;
-    let d = u - 128;
-    let e = v - 128;
-    let clamp = |value: i32| ((value + 512) >> 10).clamp(0, 255) as u8;
-    [
-        clamp(c + 1836 * e),
-        clamp(c - 218 * d - 546 * e),
-        clamp(c + 2163 * d),
-    ]
+    let mut chroma = Vec::with_capacity(chroma_width * chroma_rows);
+    for row in picture.chroma.chunks(picture.pitch).take(chroma_rows) {
+        chroma.extend_from_slice(&row[..chroma_width]);
+    }
+    (luma, chroma)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn flat(y: u8, u: u8, v: u8) -> Vec<u8> {
-        let (width, height) = (4, 2);
-        let luma = vec![y; width * height];
-        let chroma: Vec<u8> = [u, v].repeat(width / 2 * height / 2);
-        nv12_to_rgba(&Nv12 {
-            width,
-            height,
-            pitch: width,
-            luma: &luma,
-            chroma: &chroma,
-        })
-    }
-
     #[test]
-    fn limited_range_black_and_white_reach_the_ends() {
-        assert_eq!(&flat(16, 128, 128)[..4], &[0, 0, 0, 255]);
-        assert_eq!(&flat(235, 128, 128)[..4], &[255, 255, 255, 255]);
-    }
-
-    #[test]
-    fn pure_red_comes_out_red() {
-        // BT.709 limited-range red.
-        let pixel = &flat(63, 102, 240)[..4];
-        assert!(
-            pixel[0] > 245 && pixel[1] < 10 && pixel[2] < 10,
-            "{pixel:?}"
-        );
-    }
-
-    #[test]
-    fn padded_rows_are_skipped() {
-        let luma = [16, 16, 99, 99, 235, 235, 99, 99];
-        let chroma = [128, 128, 99, 99];
-        let rgba = nv12_to_rgba(&Nv12 {
+    fn padded_rows_are_cut_to_the_picture() {
+        let luma = [1, 2, 99, 99, 3, 4, 99, 99];
+        let chroma = [5, 6, 99, 99];
+        let (luma, chroma) = pack(&Nv12 {
             width: 2,
             height: 2,
             pitch: 4,
             luma: &luma,
             chroma: &chroma,
         });
-        assert_eq!(rgba[0], 0);
-        assert_eq!(rgba[8], 255);
-        assert_eq!(rgba.len(), 16);
+        assert_eq!(luma, [1, 2, 3, 4]);
+        assert_eq!(chroma, [5, 6]);
+    }
+
+    #[test]
+    fn odd_widths_keep_the_last_pair_of_colours() {
+        assert_eq!(chroma_row_bytes(1279), 1280);
+        assert_eq!(chroma_row_bytes(1280), 1280);
     }
 }

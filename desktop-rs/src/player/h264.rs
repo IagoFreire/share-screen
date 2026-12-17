@@ -3,31 +3,40 @@
 //! (`avc1.640033`), which the small software decoders don't.
 //!
 //! Chunks go in as Annex B access units, as the presenter's encoder emits them; pictures
-//! come out as NV12 and leave as RGBA (see `color.rs`).
+//! come out as NV12 and leave as NV12, packed (see `color.rs`): the graphics card turns
+//! them into colour as it draws them.
+//!
+//! Given a Direct3D 11 device, the same decoder decodes on the graphics card (DXVA), as
+//! in Chromium; without one (or if the card says no) it decodes on the processor.
 
 use std::mem::ManuallyDrop;
 
 use anyhow::{Context, Result, bail};
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_MSH264DecoderMFT, CODECAPI_AVLowLatencyMode, IMF2DBuffer, IMFMediaType, IMFSample,
-    IMFTransform, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
-    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_VERSION,
-    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFSTARTUP_NOSOCKET,
-    MFStartup, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
-    MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoArea, MFVideoFormat_H264,
-    MFVideoFormat_NV12,
+    CLSID_MSH264DecoderMFT, CODECAPI_AVLowLatencyMode, IMF2DBuffer, IMFDXGIDeviceManager,
+    IMFMediaType, IMFSample, IMFTransform, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+    MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MF_VERSION,
+    MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+    MFMediaType_Video, MFSTARTUP_NOSOCKET, MFStartup, MFT_MESSAGE_COMMAND_FLUSH,
+    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoArea, MFVideoFormat_H264, MFVideoFormat_NV12,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
 
-use super::color::{Nv12, nv12_to_rgba};
+use windows::core::Interface;
 
-/// One decoded picture, ready for the screen.
+use super::color::{Nv12, pack};
+use crate::broadcast::gpu::Gpu;
+
+/// One decoded picture, ready for the screen: NV12 planes without row padding.
 pub struct Picture {
     pub width: usize,
     pub height: usize,
-    pub rgba: Vec<u8>,
+    pub luma: Vec<u8>,
+    pub chroma: Vec<u8>,
 }
 
 /// The picture's size as the decoder lays it out: `stored_height` is the padded buffer
@@ -46,6 +55,13 @@ pub struct H264Decoder {
     /// The decoder hands out its own samples, or wants ours of `output_size`.
     provides_samples: bool,
     output_size: u32,
+    /// The graphics card it decodes on, kept alive as long as the decoder.
+    _hardware: Option<Hardware>,
+}
+
+struct Hardware {
+    _manager: IMFDXGIDeviceManager,
+    _gpu: Gpu,
 }
 
 /// 100 ns units, Media Foundation's clock.
@@ -68,6 +84,14 @@ impl H264Decoder {
                 // for B-frame reordering the realtime encoders never use.
                 let _ = attributes.SetUINT32(&CODECAPI_AVLowLatencyMode, 1);
             }
+            // Before the formats: the decoder offers different ones with a device.
+            let hardware = match use_graphics_card(&transform) {
+                Ok(hardware) => Some(hardware),
+                Err(error) => {
+                    eprintln!("janja: H.264 decodificado no processador: {error:#}");
+                    None
+                }
+            };
             let input = MFCreateMediaType()?;
             input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
@@ -77,6 +101,7 @@ impl H264Decoder {
                 layout: None,
                 provides_samples: false,
                 output_size: 0,
+                _hardware: hardware,
             };
             decoder.choose_output()?;
             decoder
@@ -180,7 +205,7 @@ impl H264Decoder {
             let buffer = sample.ConvertToContiguousBuffer().ok()?;
             // Samples the decoder allocates are 2D (with their own pitch); ours are plain
             // memory, packed at the picture's stored width.
-            if let Ok(two_d) = windows::core::Interface::cast::<IMF2DBuffer>(&buffer) {
+            if let Ok(two_d) = buffer.cast::<IMF2DBuffer>() {
                 let mut scanline0 = std::ptr::null_mut();
                 let mut pitch = 0i32;
                 two_d.Lock2D(&mut scanline0, &mut pitch).ok()?;
@@ -205,19 +230,49 @@ impl H264Decoder {
     }
 }
 
-/// NV12 planes laid out at `pitch` bytes a row → the shown part as RGBA.
+/// Hands the decoder a Direct3D 11 device of its own, for DXVA decoding.
+fn use_graphics_card(transform: &IMFTransform) -> Result<Hardware> {
+    // SAFETY: COM calls on owned interfaces; the manager and device live in the returned
+    // value, as long as the decoder that uses them.
+    unsafe {
+        let aware = transform
+            .GetAttributes()
+            .and_then(|attributes| attributes.GetUINT32(&MF_SA_D3D11_AWARE))
+            .unwrap_or(0);
+        if aware == 0 {
+            bail!("o decodificador não usa Direct3D 11");
+        }
+        let gpu = Gpu::new(None)?;
+        let mut token = 0u32;
+        let mut manager = None;
+        MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+        let manager: IMFDXGIDeviceManager = manager.context("DXGI device manager")?;
+        manager.ResetDevice(&gpu.device, token)?;
+        transform
+            .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)
+            .context("a placa de vídeo recusou o H.264")?;
+        Ok(Hardware {
+            _manager: manager,
+            _gpu: gpu,
+        })
+    }
+}
+
+/// NV12 planes laid out at `pitch` bytes a row → the shown part, packed.
 fn convert(layout: Layout, pitch: usize, bytes: &[u8]) -> Picture {
     let (luma, chroma) = bytes.split_at(pitch * layout.stored_height);
+    let (luma, chroma) = pack(&Nv12 {
+        width: layout.width,
+        height: layout.height,
+        pitch,
+        luma,
+        chroma,
+    });
     Picture {
         width: layout.width,
         height: layout.height,
-        rgba: nv12_to_rgba(&Nv12 {
-            width: layout.width,
-            height: layout.height,
-            pitch,
-            luma,
-            chroma,
-        }),
+        luma,
+        chroma,
     }
 }
 
