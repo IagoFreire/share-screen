@@ -162,6 +162,8 @@ pub struct JanjaApp {
     form: LoginForm,
     /// The player fills the whole window.
     fullscreen: bool,
+    /// Whether the window was maximized before "Tela cheia", to maximize it again after.
+    maximized_before_fullscreen: bool,
     /// An admin's "assistir oculto", remembered between runs.
     hidden: HiddenWatch,
     /// Waiting for the browser; sending on it (or dropping it) gives up.
@@ -251,6 +253,7 @@ impl JanjaApp {
             bridge: None,
             form: LoginForm::default(),
             fullscreen: false,
+            maximized_before_fullscreen: false,
             hidden: hidden_watch,
             discord_cancel: None,
             launches,
@@ -634,9 +637,30 @@ impl JanjaApp {
 
     fn stage_action(&mut self, ctx: &egui::Context, action: StageAction) {
         match action {
-            StageAction::ToggleFullscreen => {
-                self.fullscreen = !self.fullscreen;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            StageAction::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
+        }
+    }
+
+    /// A maximized window that goes fullscreen keeps its maximized size inside (Windows sends
+    /// no resize), leaving a strip where the taskbar was, and covers the taskbar after. So it
+    /// leaves maximized first and goes back to it on the way out.
+    fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        if on == self.fullscreen {
+            return;
+        }
+        self.fullscreen = on;
+        if on {
+            self.maximized_before_fullscreen = ctx
+                .input(|input| input.viewport().maximized)
+                .unwrap_or(false);
+            if self.maximized_before_fullscreen {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            if self.maximized_before_fullscreen {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             }
         }
     }
@@ -883,6 +907,8 @@ impl eframe::App for JanjaApp {
             self.show_fullscreen(ui, window);
             return;
         }
+        // Logged out (or the session ended) while in "Tela cheia".
+        self.set_fullscreen(&ctx, false);
         if let Some(poll) = &mut self.poll {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content));
             if let Some(outcome) = poll.show(&mut child, content) {
