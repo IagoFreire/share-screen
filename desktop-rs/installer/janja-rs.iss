@@ -3,8 +3,9 @@
 ; newer copy of this installer quietly (/VERYSILENT), which reopens it when done.
 ;
 ; It also replaces the Electron Janja: that app's updater runs this installer with its
-; NSIS switches ("--updated /S --force-run"), taken here as a quiet install; before
-; installing, the Electron copy is closed and uninstalled. Its data folder stays, for the
+; NSIS switches ("--updated /S --force-run"), which Inno ignores: with no pages to show,
+; it installs straight away and opens the app. Before installing, the Electron copy is
+; closed and uninstalled. Its data folder stays, for the
 ; app to bring the login and settings over on its first start.
 
 #ifndef AppVersion
@@ -29,6 +30,8 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableWelcomePage=yes
 DisableReadyPage=yes
+; Like the Electron one-click install: no last page, the app just opens.
+DisableFinishedPage=yes
 OutputDir=..\target\installer
 OutputBaseFilename=Janja-rs-Setup-{#AppVersion}
 SetupIconFile=janja.ico
@@ -67,30 +70,6 @@ Root: HKCU; Subkey: "Software\Classes\janja\shell\open\command"; ValueType: stri
 const
   ElectronFolder = '{localappdata}\Programs\@screenshare-botdesktop';
   ElectronUninstaller = 'Uninstall Janja.exe';
-
-function CalledByElectronUpdater(): Boolean;
-var
-  Index: Integer;
-begin
-  Result := False;
-  for Index := 1 to ParamCount do
-    if (ParamStr(Index) = '/S') or (ParamStr(Index) = '--updated') then
-      Result := True;
-end;
-
-{ The Electron updater asks for a quiet install the NSIS way: start again the Inno way. }
-function InitializeSetup(): Boolean;
-var
-  Code: Integer;
-begin
-  Result := True;
-  if CalledByElectronUpdater() and not WizardSilent() then
-  begin
-    Exec(ExpandConstant('{srcexe}'), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
-      SW_HIDE, ewNoWait, Code);
-    Result := False;
-  end;
-end;
 
 procedure RemoveElectronJanja();
 var

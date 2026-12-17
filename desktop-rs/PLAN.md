@@ -76,3 +76,20 @@ isso torna a parte de vídeo viável em Rust.
    as notificações, instalar e atualizar pelo instalador.
    Atenção: o instalador registra `janja://` para este app, tomando os links do Electron
    no mesmo PC; a contagem do código usa o relógio do PC, como no Electron.
+
+## 1.0: a ponte do Electron ✅
+
+- O `build.ps1` gera, junto do instalador, o `latest.yml` que o atualizador do Electron lê.
+  Publicados os dois num release, o Janja em Electron baixa este instalador e o roda com
+  `--updated /S --force-run`; o Inno ignora essas opções e, sem páginas, instala direto.
+- Antes de instalar, o instalador fecha o Electron (só os processos da pasta dele) e roda o
+  desinstalador dele em silêncio. A pasta de dados (`%APPDATA%\ScreenShare`) fica.
+- Na primeira vez, `desktop::electron_import` traz o login (chave do "Local State" aberta
+  com DPAPI, `session.bin` em AES-256-GCM), a resposta da enquete (do localStorage) e os
+  arquivos do LoL. Um marcador impede que rode de novo.
+- `ui::whats_new` mostra "Novidades da Janja 1.0" uma vez depois da atualização; numa
+  instalação nova, não.
+- Testado neste PC do jeito que o Electron roda: Electron removido, Janja instalado com os
+  atalhos "Janja", `janja://` apontando para ele, aberto e logado, novidades mostradas.
+- Não dá para o instalador se reabrir em modo silencioso: o Windows nega (o executável
+  está em uso pelo próprio instalador).
