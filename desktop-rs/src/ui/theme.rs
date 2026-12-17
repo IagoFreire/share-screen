@@ -113,6 +113,14 @@ fn install_fonts(ctx: &egui::Context) {
             mono.insert(0, "consolas".to_owned());
         }
     }
+    // The stats panel shows ✓ and ✗, which Consolas and Hack lack.
+    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+        for name in &fallbacks {
+            if !mono.contains(name) {
+                mono.push(name.clone());
+            }
+        }
+    }
     ctx.set_fonts(fonts);
 }
 
