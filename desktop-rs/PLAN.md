@@ -42,8 +42,8 @@ isso torna a parte de vídeo viável em Rust.
 3. **Assistir** — player de live: protocolo, H.264 (decodificador do Windows), Opus, saída de
    som, telas de espera, "Carregando a live…", barra de controles (Atualizar, vídeo, volume
    até 200%, tela cheia) e "Sair da live".
-   - **3b** — o que só admin vê no player: ocultar, alerta, encerrar live, ganho, som de app,
-     menu de qualidade, lista de espectadores e estatísticas.
+   - **3b** — ferramentas do player: menu de qualidade, "Na sala", estatísticas
+     (Ctrl+Shift+S) e, só para admin, assistir oculto, alerta, encerrar live, ganho e som de app.
 4. **Transmitir** — escolher tela ou janela, capturar, codificar, som do sistema ou de um app.
 5. **Voz** — as salas de voz do app (lista, entrar, lives delas), entrar no canal, microfone, sensibilidade, volume por pessoa, dispositivos.
 6. **Acabamento** — bandeja, uma instância só, links `janja://`, notificações, atualização
