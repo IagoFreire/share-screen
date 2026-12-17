@@ -17,6 +17,7 @@ use super::widgets::{Icon, paint_icon, paint_text};
 use crate::broadcast::audio::{self, AudioApp};
 use crate::broadcast::capture::Target;
 use crate::broadcast::choice::Choice;
+use crate::broadcast::live::AudioSource;
 use crate::broadcast::quality::{AudioQuality, Preset};
 use crate::broadcast::snapshot::Image;
 use crate::broadcast::sources::{self, Source, SourceKind};
@@ -56,7 +57,7 @@ pub enum TransmitAction {
         target: Target,
         quality: Preset,
         /// None: the live goes without sound.
-        audio: Option<(AudioQuality, Vec<String>)>,
+        audio: Option<(AudioQuality, AudioSource)>,
     },
 }
 
@@ -106,10 +107,6 @@ impl TransmitDialog {
             error: String::new(),
             settings_height: 420.0,
         }
-    }
-
-    pub fn helper(&self) -> Option<PathBuf> {
-        self.helper.clone()
     }
 
     pub fn save_choice(&self) {
@@ -379,12 +376,20 @@ impl TransmitDialog {
         None
     }
 
-    fn audio_request(&self) -> Option<(AudioQuality, Vec<String>)> {
-        if !self.choice.audio || self.helper.is_none() {
+    /// The per-app choice where the helper answers; the whole computer's sound where it
+    /// doesn't (today's "system" mode).
+    fn audio_request(&self) -> Option<(AudioQuality, AudioSource)> {
+        if !self.choice.audio {
             return None;
         }
-        let exclude = self.choice.excluded_apps.iter().cloned().collect();
-        Some((self.choice.effective_audio_quality(), exclude))
+        let source = match (&self.apps, &self.helper) {
+            (Apps::Unavailable, _) | (_, None) => AudioSource::System,
+            (_, Some(helper)) => AudioSource::Apps {
+                helper: helper.clone(),
+                exclude: self.choice.excluded_apps.iter().cloned().collect(),
+            },
+        };
+        Some((self.choice.effective_audio_quality(), source))
     }
 }
 

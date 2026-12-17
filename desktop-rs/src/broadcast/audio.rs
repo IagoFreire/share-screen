@@ -19,7 +19,7 @@ use super::quality::AudioPreset;
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: u32 = 2;
 /// The helper writes 10 ms blocks of interleaved f32 stereo.
-const BLOCK_FRAMES: usize = 480;
+pub(super) const BLOCK_FRAMES: usize = 480;
 const BLOCK_BYTES: usize = BLOCK_FRAMES * CHANNELS as usize * 4;
 /// Opus packets of 20 ms: two blocks.
 const PACKET_SAMPLES: usize = BLOCK_FRAMES * 2 * CHANNELS as usize;
@@ -219,16 +219,7 @@ impl AppAudio {
         preset: &AudioPreset,
         out: Sender<AudioOutput>,
     ) -> Result<Self> {
-        let mut encoder = opus::Encoder::new(
-            SAMPLE_RATE,
-            opus::Channels::Stereo,
-            opus::Application::Audio,
-        )
-        .context("Opus")?;
-        encoder.set_bitrate(opus::Bitrate::Bits(preset.bitrate_kbps as i32 * 1000))?;
-        encoder.set_complexity(preset.complexity)?;
-        encoder.set_dtx(false)?;
-        encoder.set_inband_fec(false)?;
+        let packer = Packer::new(opus_encoder(preset)?, HELPER_LATENCY_MS);
         let mut arguments = vec![
             "capture".to_owned(),
             "--exclude-pid".to_owned(),
@@ -267,7 +258,7 @@ impl AppAudio {
             })?;
         std::thread::Builder::new()
             .name("live-audio".into())
-            .spawn(move || encode_blocks(stdout, encoder, &out))?;
+            .spawn(move || encode_blocks(stdout, packer, &out))?;
         Ok(Self {
             child: Arc::new(Mutex::new(child)),
             stdin,
@@ -305,39 +296,84 @@ impl Drop for AppAudio {
     }
 }
 
-fn encode_blocks(mut stdout: impl Read, mut encoder: opus::Encoder, out: &Sender<AudioOutput>) {
-    let mut timeline = Timeline::default();
+fn encode_blocks(mut stdout: impl Read, mut packer: Packer, out: &Sender<AudioOutput>) {
     let mut block = vec![0u8; BLOCK_BYTES];
-    let mut pcm: Vec<f32> = Vec::with_capacity(PACKET_SAMPLES);
-    let mut packet_time = 0.0;
-    let mut packet = vec![0u8; MAX_PACKET_BYTES];
+    let mut samples = Vec::with_capacity(BLOCK_FRAMES * CHANNELS as usize);
     while stdout.read_exact(&mut block).is_ok() {
-        let stamped = timeline.stamp(to_ms(now_100ns()) - HELPER_LATENCY_MS, BLOCK_MS);
-        if pcm.is_empty() {
-            packet_time = stamped;
-        }
-        pcm.extend(
+        samples.clear();
+        samples.extend(
             block
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .map(|bytes| f32::from_le_bytes(*bytes)),
         );
-        if pcm.len() < PACKET_SAMPLES {
-            continue;
+        if let Some(packet) = packer.block(&samples)
+            && out.send(AudioOutput::Packet(packet)).is_err()
+        {
+            return;
         }
-        if let Ok(size) = encoder.encode_float(&pcm, &mut packet) {
-            let encoded = EncodedAudio {
-                data: packet[..size].to_vec(),
-                time_ms: packet_time,
-            };
-            if out.send(AudioOutput::Packet(encoded)).is_err() {
-                return;
-            }
-        }
-        pcm.clear();
     }
     let _ = out.send(AudioOutput::Ended);
+}
+
+/// Opus for a live: the preset's bitrate and complexity, no DTX or FEC (as today).
+pub(super) fn opus_encoder(preset: &AudioPreset) -> Result<opus::Encoder> {
+    let mut encoder = opus::Encoder::new(
+        SAMPLE_RATE,
+        opus::Channels::Stereo,
+        opus::Application::Audio,
+    )
+    .context("Opus")?;
+    encoder.set_bitrate(opus::Bitrate::Bits(preset.bitrate_kbps as i32 * 1000))?;
+    encoder.set_complexity(preset.complexity)?;
+    encoder.set_dtx(false)?;
+    encoder.set_inband_fec(false)?;
+    Ok(encoder)
+}
+
+/// Turns 10 ms blocks into 20 ms Opus packets stamped on the video's clock.
+pub(super) struct Packer {
+    encoder: opus::Encoder,
+    timeline: Timeline,
+    /// How far behind the speakers the blocks arrive.
+    latency_ms: f64,
+    pcm: Vec<f32>,
+    packet_time: f64,
+    packet: Vec<u8>,
+}
+
+impl Packer {
+    pub(super) fn new(encoder: opus::Encoder, latency_ms: f64) -> Self {
+        Self {
+            encoder,
+            timeline: Timeline::default(),
+            latency_ms,
+            pcm: Vec::with_capacity(PACKET_SAMPLES),
+            packet_time: 0.0,
+            packet: vec![0u8; MAX_PACKET_BYTES],
+        }
+    }
+
+    /// One 10 ms block of interleaved stereo; a packet every second block.
+    pub(super) fn block(&mut self, samples: &[f32]) -> Option<EncodedAudio> {
+        let stamped = self
+            .timeline
+            .stamp(to_ms(now_100ns()) - self.latency_ms, BLOCK_MS);
+        if self.pcm.is_empty() {
+            self.packet_time = stamped;
+        }
+        self.pcm.extend_from_slice(samples);
+        if self.pcm.len() < PACKET_SAMPLES {
+            return None;
+        }
+        let encoded = self.encoder.encode_float(&self.pcm, &mut self.packet);
+        self.pcm.clear();
+        encoded.ok().map(|size| EncodedAudio {
+            data: self.packet[..size].to_vec(),
+            time_ms: self.packet_time,
+        })
+    }
 }
 
 #[cfg(test)]

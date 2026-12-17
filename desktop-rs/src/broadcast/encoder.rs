@@ -29,7 +29,9 @@ use windows::core::{GUID, HRESULT, Interface};
 
 use super::convert::Nv12Texture;
 use super::gpu::Gpu;
-use super::mft::{HardwareEncoder, Settings, apply_settings, force_keyframe, set_types};
+use super::mft::{
+    HardwareEncoder, Settings, apply_settings, change_bitrate, force_keyframe, set_types,
+};
 use super::parameter_sets::ParameterSetKeeper;
 use super::readback::Readback;
 
@@ -152,6 +154,13 @@ impl Encoder {
 
     pub fn settings(&self) -> Settings {
         self.settings
+    }
+
+    /// Follows the upload: the same encoder, a new bitrate.
+    pub fn set_bitrate(&mut self, bitrate_kbps: u32) -> Result<()> {
+        change_bitrate(&self.transform, bitrate_kbps)?;
+        self.settings.bitrate_kbps = bitrate_kbps;
+        Ok(())
     }
 
     pub fn is_hardware(&self) -> bool {

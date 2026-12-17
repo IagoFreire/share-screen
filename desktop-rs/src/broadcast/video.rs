@@ -3,7 +3,7 @@
 //! answers keyframe requests, even on a still screen that sends no new frames.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -29,6 +29,8 @@ const FAILURES_BEFORE_GIVING_UP: u32 = 6;
 /// Frames may come this much early and still count for the frame rate (a 60 Hz screen
 /// never delivers exactly every 16.67 ms).
 const FRAME_SLACK: f64 = 0.85;
+/// The upload never takes a version below this share of its bitrate.
+const MIN_BITRATE_SCALE: f64 = 0.1;
 
 pub struct EncodedVideo {
     pub layer: usize,
@@ -47,6 +49,8 @@ pub enum VideoOutput {
 struct Control {
     keyframe: Vec<AtomicBool>,
     paused: Vec<AtomicBool>,
+    /// The share of each version's bitrate the upload allows, as `f32` bits.
+    bitrate_scale: AtomicU32,
     stop: AtomicBool,
 }
 
@@ -63,6 +67,7 @@ impl Video {
         let control = Arc::new(Control {
             keyframe: layers.iter().map(|_| AtomicBool::new(true)).collect(),
             paused: layers.iter().map(|_| AtomicBool::new(false)).collect(),
+            bitrate_scale: AtomicU32::new(1.0f32.to_bits()),
             stop: AtomicBool::new(false),
         });
         let (wake, signals) = channel();
@@ -102,6 +107,14 @@ impl Video {
             }
         }
         let _ = self.wake.send(Signal::Wake);
+    }
+
+    /// Every version at this share of its bitrate (0.1 to 1).
+    pub fn set_bitrate_scale(&self, scale: f64) {
+        let scale = scale.clamp(MIN_BITRATE_SCALE, 1.0) as f32;
+        self.control
+            .bitrate_scale
+            .store(scale.to_bits(), Ordering::Relaxed);
     }
 
     pub fn set_paused(&self, layer: usize, paused: bool) {
@@ -226,11 +239,12 @@ impl Pipeline {
         let source = (captured.width, captured.height);
         let preset = self.layers[index].preset;
         let (width, height) = encode_size_for(source, preset.height, preset.fps);
+        let scale = f32::from_bits(self.control.bitrate_scale.load(Ordering::Relaxed));
         let settings = Settings {
             width,
             height,
             fps: preset.fps,
-            bitrate_kbps: preset.bitrate_kbps,
+            bitrate_kbps: ((preset.bitrate_kbps as f32 * scale).round() as u32).max(1),
         };
         if !self.ready_encoder(index, settings)? {
             return Ok(());
@@ -247,6 +261,17 @@ impl Pipeline {
     /// picture now; false skips this frame.
     fn ready_encoder(&mut self, index: usize, settings: Settings) -> Result<bool> {
         let layer = &mut self.layers[index];
+        // Only the bitrate moved: the running encoder takes it, where it can.
+        if let Some(encoder) = layer.encoder.as_mut() {
+            let current = encoder.settings();
+            let same_shape = Settings {
+                bitrate_kbps: settings.bitrate_kbps,
+                ..current
+            } == settings;
+            if same_shape && current.bitrate_kbps != settings.bitrate_kbps {
+                let _ = encoder.set_bitrate(settings.bitrate_kbps);
+            }
+        }
         if layer
             .encoder
             .as_ref()

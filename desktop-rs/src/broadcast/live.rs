@@ -5,8 +5,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -16,6 +18,8 @@ use super::audio::{AppAudio, AudioOutput, CHANNELS, SAMPLE_RATE, is_exe_name};
 use super::capture::Target;
 use super::gate::{Decision, Gate, high_water_bytes};
 use super::quality::{AudioQuality, Preset, plan_layers};
+use super::system_audio::SystemAudio;
+use super::uplink::{BitrateController, PROBE_EVERY_MS, Probes, UplinkDelayWatch};
 use super::video::{Video, VideoOutput};
 use crate::relay::frame::{Frame, FrameType, encode};
 use crate::relay::presenter::{Joining, PresenterEvent, PresenterLink, open};
@@ -23,11 +27,35 @@ use crate::relay::presenter::{Joining, PresenterEvent, PresenterLink, open};
 pub const DROPPED_MESSAGE: &str = "A conexão com o servidor caiu e a transmissão foi encerrada.";
 const CAPTURE_FAILED: &str = "Não foi possível iniciar a captura dessa fonte.";
 
+/// Where a live's sound comes from.
+pub enum AudioSource {
+    /// Every app but the left-out ones, mixed by the audio-helper.
+    Apps {
+        helper: PathBuf,
+        exclude: Vec<String>,
+    },
+    /// No helper on this PC: the whole computer's sound, Janja's own left out.
+    System,
+}
+
 pub struct AudioChoice {
     /// None: the live goes without sound.
-    pub helper: Option<PathBuf>,
+    pub source: Option<AudioSource>,
     pub quality: AudioQuality,
-    pub exclude: Vec<String>,
+}
+
+/// The running sound, from either source.
+enum Sound {
+    Apps(AppAudio),
+    System(#[allow(dead_code)] SystemAudio),
+}
+
+impl Sound {
+    fn set_disabled(&mut self, exes: &[String]) {
+        if let Self::Apps(audio) = self {
+            audio.set_disabled(exes);
+        }
+    }
 }
 
 pub struct LiveRequest {
@@ -81,11 +109,14 @@ impl Live {
         let (audio_out, audio_inputs) = channel();
         forward(audio_inputs, input.clone(), Input::Audio);
         let preset = request.audio.quality.preset();
-        let audio = match &request.audio.helper {
-            Some(helper) => Some(
-                AppAudio::start(helper, &request.audio.exclude, &preset, audio_out)
+        let audio = match &request.audio.source {
+            Some(AudioSource::Apps { helper, exclude }) => Some(Sound::Apps(
+                AppAudio::start(helper, exclude, &preset, audio_out)
                     .map_err(|_| anyhow!(CAPTURE_FAILED))?,
-            ),
+            )),
+            Some(AudioSource::System) => Some(Sound::System(
+                SystemAudio::start(&preset, audio_out).map_err(|_| anyhow!(CAPTURE_FAILED))?,
+            )),
             None => None,
         };
         let total_bits = layers
@@ -114,6 +145,11 @@ impl Live {
             audio_status: None,
             disabled_apps: Vec::new(),
             notify,
+            probing: false,
+            probes: Probes::default(),
+            uplink_delay: UplinkDelayWatch::default(),
+            bitrate: BitrateController::default(),
+            started_at: Instant::now(),
         };
         session.announce(&user_id);
         let thread = std::thread::Builder::new()
@@ -161,7 +197,7 @@ struct Session {
     simulcast: bool,
     link: PresenterLink,
     video: Video,
-    audio: Option<AppAudio>,
+    audio: Option<Sound>,
     slot: u8,
     audio_clock: u32,
     video_paused: bool,
@@ -171,6 +207,12 @@ struct Session {
     audio_status: Option<Value>,
     disabled_apps: Vec<String>,
     notify: Notify,
+    /// Probing starts once the relay has the live: it only answers presenters.
+    probing: bool,
+    probes: Probes,
+    uplink_delay: UplinkDelayWatch,
+    bitrate: BitrateController,
+    started_at: Instant,
 }
 
 /// Why the live loop ended.
@@ -205,9 +247,13 @@ impl Session {
 
     fn run(mut self, inputs: &Receiver<Input>) {
         self.paused = vec![false; self.layers.len()];
+        let tick = Duration::from_secs_f64(PROBE_EVERY_MS / 1000.0);
         let end = loop {
-            let Ok(input) = inputs.recv() else {
-                break End::Stopped;
+            self.probe();
+            let input = match inputs.recv_timeout(tick) {
+                Ok(input) => input,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break End::Stopped,
             };
             let outcome = match input {
                 Input::Stop => Some(End::Stopped),
@@ -228,6 +274,38 @@ impl Session {
         }
     }
 
+    fn now_ms(&self) -> f64 {
+        self.started_at.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn probe(&mut self) {
+        if !self.probing {
+            return;
+        }
+        if let Some(id) = self.probes.due(self.now_ms()) {
+            self.link.control(json!({"kind": "uplink-probe", "id": id}));
+        }
+    }
+
+    /// A probe came back: a queue building on the upload costs bitrate before it costs
+    /// the game's ping.
+    fn probe_answered(&mut self, id: u64) {
+        let Some(sent) = self.probes.answered(id) else {
+            return;
+        };
+        let now = self.now_ms();
+        if self.uplink_delay.observe(sent, now) {
+            let scale = self.bitrate.on_congestion(now);
+            self.apply_bitrate(scale);
+        }
+    }
+
+    fn apply_bitrate(&self, scale: Option<f64>) {
+        if let Some(scale) = scale {
+            self.video.set_bitrate_scale(scale);
+        }
+    }
+
     fn announce(&self, user_id: &str) {
         self.link.control(self.announcement(user_id));
     }
@@ -236,6 +314,7 @@ impl Session {
         match event {
             PresenterEvent::Started { slot } => {
                 self.slot = slot;
+                self.probing = true;
                 if let Some(status) = &self.audio_status {
                     self.link
                         .control(json!({"kind": "presenter-audio-status", "status": status}));
@@ -270,6 +349,7 @@ impl Session {
                     "A transmissão foi encerrada: {message}"
                 ))));
             }
+            PresenterEvent::ProbeAnswered(id) => self.probe_answered(id),
             PresenterEvent::Dropped => return Some(End::Ended(Some(DROPPED_MESSAGE.into()))),
         }
         None
@@ -321,13 +401,22 @@ impl Session {
         if self.paused.get(index).copied().unwrap_or(true) {
             return None;
         }
+        let now = self.now_ms();
         match self.gates[index].admit(frame.keyframe, self.link.queued_bytes()) {
-            Decision::Send => {}
+            Decision::Send => {
+                let scale = self.bitrate.on_healthy(now);
+                self.apply_bitrate(scale);
+            }
+            Decision::Congested => {
+                let scale = self.bitrate.on_congestion(now);
+                self.apply_bitrate(scale);
+                return None;
+            }
             Decision::DropAndRequestKeyframe => {
                 self.video.request_keyframe(Some(index));
                 return None;
             }
-            Decision::Congested | Decision::Drop => return None,
+            Decision::Drop => return None,
         }
         self.clocks[index] += 1;
         self.link.media(encode(&Frame {

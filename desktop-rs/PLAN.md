@@ -50,8 +50,10 @@ isso torna a parte de vídeo viável em Rust.
    as versões mais leves (simulcast), som dos apps pelo `audio-helper` em Opus, pausa quando
    ninguém assiste, "Ao vivo · N assistindo", alertas, aviso de quem abriu, "Encerrar
    transmissão" e a pergunta ao sair do canal.
-   - **4b** — medir o upload e ajustar a taxa sozinho, som do computador inteiro quando o
-     `audio-helper` não estiver lá, e a prévia da própria live.
+   - **4b** — medir o upload e ajustar a taxa sozinho (sondas `uplink-probe` a cada 250 ms;
+     a taxa cai 20% quando a fila do upload cresce, até 30%, e volta aos poucos), som do
+     computador inteiro quando o `audio-helper` não estiver lá (loopback do Windows, sem o som
+     do próprio Janja), e a prévia da própria live (clicar nela na barra lateral).
 5. **Voz** — as salas de voz do app (lista, entrar, lives delas), entrar no canal, microfone, sensibilidade, volume por pessoa, dispositivos.
 6. **Acabamento** — bandeja, uma instância só, links `janja://`, notificações (entre elas
    "Sua transmissão parou" e "Alguém bateu na porta"), atualização

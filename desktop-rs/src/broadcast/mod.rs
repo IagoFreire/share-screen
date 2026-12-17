@@ -16,6 +16,8 @@ mod readback;
 pub mod snapshot;
 pub mod sounds;
 pub mod sources;
+pub mod system_audio;
+pub mod uplink;
 pub mod video;
 
 #[cfg(test)]

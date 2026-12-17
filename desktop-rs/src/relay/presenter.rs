@@ -44,6 +44,8 @@ pub enum PresenterEvent {
         exe: String,
         disabled: bool,
     },
+    /// An `uplink-probe` came back.
+    ProbeAnswered(u64),
     /// The relay ended it ("A transmissão foi encerrada: …").
     Error(String),
     Dropped,
@@ -80,6 +82,7 @@ pub fn interpret(message: &Value) -> Option<PresenterEvent> {
             exe: message["exe"].as_str()?.into(),
             disabled: message["disabled"].as_bool()?,
         },
+        "uplink-probe-ack" => PresenterEvent::ProbeAnswered(message["id"].as_u64()?),
         "error" => PresenterEvent::Error(message["message"].as_str().unwrap_or_default().into()),
         _ => return None,
     })
@@ -248,6 +251,10 @@ mod tests {
 
     #[test]
     fn understands_what_the_relay_tells_a_presenter() {
+        assert_eq!(
+            interpret(&json!({"kind": "uplink-probe-ack", "id": 7})),
+            Some(PresenterEvent::ProbeAnswered(7))
+        );
         assert_eq!(
             interpret(&json!({"kind": "presenting-started", "slot": 3})),
             Some(PresenterEvent::Started { slot: 3 })

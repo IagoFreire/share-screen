@@ -181,15 +181,16 @@ impl Broadcasting {
                 let Some(place) = self.dialog_place.clone() else {
                     return;
                 };
-                let helper = dialog.helper();
-                let (audio_quality, exclude) = audio.unwrap_or((AudioQuality::High, Vec::new()));
+                let (audio_quality, source) = match audio {
+                    Some((quality, source)) => (quality, Some(source)),
+                    None => (AudioQuality::High, None),
+                };
                 let request = LiveRequest {
                     target,
                     quality,
                     audio: AudioChoice {
-                        helper: helper.filter(|_| dialog.choice.audio),
+                        source,
                         quality: audio_quality,
-                        exclude,
                     },
                     joining: Joining {
                         url: connection.url,

@@ -168,6 +168,22 @@ pub fn apply_settings(transform: &IMFTransform, settings: Settings) {
     );
 }
 
+/// A new bitrate for a running encoder, without a new keyframe; fails where the encoder
+/// only takes it at setup.
+pub fn change_bitrate(transform: &IMFTransform, bitrate_kbps: u32) -> Result<()> {
+    let api: ICodecAPI = transform.cast()?;
+    let bitrate = bitrate_kbps * 1000;
+    // SAFETY: the variants live through the calls.
+    unsafe {
+        api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate))?;
+        let _ = api.SetValue(
+            &CODECAPI_AVEncCommonMaxBitRate,
+            &VARIANT::from(bitrate * PEAK_OVER_MEAN),
+        );
+    }
+    Ok(())
+}
+
 /// The next picture in comes out as a keyframe.
 pub fn force_keyframe(transform: &IMFTransform) {
     if let Ok(api) = transform.cast::<ICodecAPI>() {
