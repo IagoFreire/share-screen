@@ -134,11 +134,11 @@ impl Broadcasting {
     }
 
     /// Where you are now; leaving the live's room asks once whether to end it.
-    pub fn where_you_are(&mut self, here: Option<&str>, known: bool) {
+    pub fn where_you_are(&mut self, here: &[String], known: bool) {
         let Some(room) = &self.live_room else {
             return;
         };
-        if here == Some(room.as_str()) || !known {
+        if here.contains(room) || !known {
             self.asked_about_leaving = false;
             return;
         }

@@ -5,14 +5,17 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Ui, UiBuild
 
 use super::going_live::Audience;
 use super::theme::{self, Weight};
+use super::voice_rooms::{self, Lives, VoiceAction};
 use super::widgets::{
     Icon, initials, paint_avatar, paint_header_shadow, paint_icon, paint_live_badge,
     paint_paragraph, paint_text,
 };
 use crate::auth::User;
 use crate::place::{LivePlace, PlaceKind};
+use crate::relay::ActiveBroadcast;
 use crate::relay::voice::VoiceState;
 use crate::sidebar::{Channel, Server};
+use crate::voice::session::VoiceSession;
 
 const APP_NAME: &str = "Janja";
 const RAIL_WIDTH: f32 = 72.0;
@@ -38,6 +41,10 @@ pub struct ShellModel<'a> {
     pub is_live: bool,
     /// Who watches your live, once the relay said.
     pub audience: Option<Audience>,
+    /// The app's voice rooms, once there's a session.
+    pub rooms: Option<&'a VoiceSession>,
+    /// The lives the player can open, for the voice rooms' "AO VIVO" badges.
+    pub broadcasts: &'a [ActiveBroadcast],
 }
 
 pub enum ShellAction {
@@ -51,6 +58,7 @@ pub enum ShellAction {
     Logout,
     /// "Sair da live".
     Leave,
+    Voice(VoiceAction),
 }
 
 pub struct ShellOutput {
@@ -188,11 +196,21 @@ fn show_sidebar(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<Shell
         pos2(rect.left(), rect.bottom() - USER_PANEL_HEIGHT),
         rect.max,
     );
-    let list = Rect::from_min_max(
-        pos2(rect.left(), head.bottom()),
+    let dock_height = model.rooms.map_or(0.0, voice_rooms::dock_height);
+    let dock = Rect::from_min_max(
+        pos2(rect.left(), panel.top() - dock_height),
         pos2(rect.right(), panel.top()),
     );
+    let list = Rect::from_min_max(
+        pos2(rect.left(), head.bottom()),
+        pos2(rect.right(), dock.top()),
+    );
     let mut action = show_channels(&mut child(ui, list), list, server, model);
+    if let Some(rooms) = model.rooms
+        && let Some(voice) = voice_rooms::show_dock(&mut child(ui, dock), dock, rooms)
+    {
+        action = Some(ShellAction::Voice(voice));
+    }
     action = action.or(show_user_panel(&mut child(ui, panel), panel, model));
     paint_header_shadow(ui, head);
     action
@@ -218,6 +236,9 @@ fn show_channels(
                 let top = ui.cursor().min;
                 let height = paint_hint(ui, pos2(top.x + 8.0, top.y), width);
                 ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                if let Some(voice) = show_voice_rooms(ui, model) {
+                    action = Some(voice);
+                }
                 return;
             };
             ui.add_space(12.0);
@@ -238,9 +259,24 @@ fn show_channels(
                 }
                 ui.add_space(2.0);
             }
+            if let Some(voice) = show_voice_rooms(ui, model) {
+                action = Some(voice);
+            }
             ui.add_space(16.0);
         });
     action
+}
+
+/// "Salas de voz", right after the channels.
+fn show_voice_rooms(ui: &mut Ui, model: &ShellModel<'_>) -> Option<ShellAction> {
+    let rooms = model
+        .rooms
+        .filter(|rooms| voice_rooms::section_visible(rooms))?;
+    let lives = Lives {
+        broadcasts: model.broadcasts,
+        watching: model.watching,
+    };
+    voice_rooms::show_section(ui, rooms, &lives).map(ShellAction::Voice)
 }
 
 /// `.desk-sidebar-hint`, left-aligned.

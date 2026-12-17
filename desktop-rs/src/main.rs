@@ -13,6 +13,7 @@ mod relay;
 mod server;
 mod sidebar;
 mod ui;
+mod voice;
 
 use std::sync::Arc;
 

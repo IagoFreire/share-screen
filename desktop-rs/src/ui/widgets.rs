@@ -31,6 +31,19 @@ pub enum Icon {
     Seen,
     Hidden,
     People,
+    Mic,
+    MicOff,
+    Headset,
+    HeadsetOff,
+    Hangup,
+    Chevron,
+    Plus,
+    Wave,
+    Power,
+    Trash,
+    VoiceRoom,
+    Check,
+    Dropdown,
 }
 
 impl Icon {
@@ -57,6 +70,19 @@ impl Icon {
             Self::Seen => "bytes://icon-seen.svg",
             Self::Hidden => "bytes://icon-hidden.svg",
             Self::People => "bytes://icon-people.svg",
+            Self::Mic => "bytes://icon-vc-mic.svg",
+            Self::MicOff => "bytes://icon-vc-micoff.svg",
+            Self::Headset => "bytes://icon-vc-headset.svg",
+            Self::HeadsetOff => "bytes://icon-vc-headsetoff.svg",
+            Self::Hangup => "bytes://icon-vc-hangup.svg",
+            Self::Chevron => "bytes://icon-vc-chevron.svg",
+            Self::Plus => "bytes://icon-vc-plus.svg",
+            Self::Wave => "bytes://icon-vc-wave.svg",
+            Self::Power => "bytes://icon-vc-power.svg",
+            Self::Trash => "bytes://icon-vc-trash.svg",
+            Self::VoiceRoom => "bytes://icon-vc-speaker.svg",
+            Self::Check => "bytes://icon-vc-check.svg",
+            Self::Dropdown => "bytes://icon-vc-dropdown.svg",
         }
     }
 
@@ -125,6 +151,55 @@ impl Icon {
             Self::People => {
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>"##
             }
+            Self::Mic => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>"##
+            }
+            Self::MicOff => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M15 11V5a3 3 0 0 0-5.94-.6L15 10.34V11zm4 0h-2c0 .74-.16 1.44-.45 2.07l1.48 1.48A6.96 6.96 0 0 0 19 11zM4.27 3 3 4.27l6 6V11a3 3 0 0 0 4.18 2.76l1.53 1.53A5 5 0 0 1 7 11H5a7 7 0 0 0 6 6.92V21h2v-3.08a6.9 6.9 0 0 0 2.97-1.06L19.73 21 21 19.73 4.27 3z"/></svg>"##
+            }
+            Self::Headset => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z"/></svg>"##
+            }
+            Self::HeadsetOff => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M12 5a7 7 0 0 1 7 7v1h-1.17l2.98 2.98V12a9 9 0 0 0-14.37-7.24l1.44 1.44A6.97 6.97 0 0 1 12 5zM3.27 2 2 3.27l2.24 2.24A8.96 8.96 0 0 0 3 12v7a2 2 0 0 0 2 2h3v-8H5v-1c0-1.2.3-2.33.83-3.32L16 18.85V21h2.15l2.58 2.58L22 22.31 3.27 2z"/></svg>"##
+            }
+            Self::Hangup => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85a1 1 0 0 1-1.41-.02L.29 13.08a1 1 0 0 1 0-1.41C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67a1 1 0 0 1 0 1.41l-2.48 2.47a1 1 0 0 1-1.41.02 11.27 11.27 0 0 0-2.67-1.85 1 1 0 0 1-.56-.9v-3.1A15.09 15.09 0 0 0 12 9z"/></svg>"##
+            }
+            Self::Chevron => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M7 14.5l5-5 5 5z"/></svg>"##
+            }
+            Self::Plus => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>"##
+            }
+            Self::Wave => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M3 10h2v4H3zm4-3h2v10H7zm4-4h2v18h-2zm4 4h2v10h-2zm4 3h2v4h-2z"/></svg>"##
+            }
+            Self::Power => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M11 3h2v10h-2zm5.56 2.44-1.45 1.45A5.97 5.97 0 0 1 18 12a6 6 0 0 1-12 0c0-2.17 1.16-4.06 2.88-5.12L7.44 5.44A7.96 7.96 0 0 0 4 12a8 8 0 0 0 16 0c0-2.72-1.36-5.12-3.44-6.56z"/></svg>"##
+            }
+            Self::Trash => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>"##
+            }
+            Self::VoiceRoom => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4z"/></svg>"##
+            }
+            Self::Check => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>"##
+            }
+            Self::Dropdown => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M7 9.5l5 5 5-5z"/></svg>"##
+            }
+        }
+    }
+}
+
+impl Icon {
+    /// For painting it some other way (turned, say).
+    pub fn source(self) -> egui::ImageSource<'static> {
+        egui::ImageSource::Bytes {
+            uri: self.uri().into(),
+            bytes: self.svg().as_bytes().into(),
         }
     }
 }

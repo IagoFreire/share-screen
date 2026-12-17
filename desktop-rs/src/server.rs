@@ -91,6 +91,11 @@ impl Server {
         format!("{}/lol", self.origin.replacen("http", "ws", 1))
     }
 
+    /// The voice rooms' socket (server/src/voice).
+    pub fn voice_socket_url(&self) -> String {
+        format!("{}/voice", self.origin.replacen("http", "ws", 1))
+    }
+
     /// The relay's /ws socket, where rooms and broadcasts live.
     pub fn relay_socket_url(&self) -> String {
         format!("{}/ws", self.origin.replacen("http", "ws", 1))

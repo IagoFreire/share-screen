@@ -11,6 +11,8 @@ mod stage;
 mod theme;
 mod transmit;
 mod transmit_settings;
+mod voice_panel;
+mod voice_rooms;
 mod widgets;
 
 use std::sync::{Arc, mpsc};
@@ -24,17 +26,19 @@ use crate::auth::loopback::login_with_discord;
 use crate::auth::store::SessionStore;
 use crate::lol::bridge::{self, BridgeConfig, BridgeHandle, Control};
 use crate::paths::Paths;
-use crate::place::{self, LivePlace, PlaceKind};
+use crate::place::{self, LivePlace, PlaceInput, PlaceKind, VoiceRoomSeat};
 use crate::player::{HiddenWatch, MediaRouter, Player};
 use crate::relay::ActiveBroadcast;
 use crate::relay::room::{self, Endpoints, RoomConnection, RoomEvent, RoomTarget};
 use crate::relay::voice::{self, VoiceEvent, VoicePoller, VoiceState};
 use crate::server::{Server, origin_candidates};
 use crate::sidebar;
+use crate::voice::session::{self as voice_rooms_session, Outcome, VoiceSession};
 use going_live::{Broadcasting, Connection, LiveEvent};
 use login::{LoginAction, LoginForm};
 use shell::{ShellAction, ShellModel};
 use stage::StageAction;
+use voice_rooms::VoiceAction;
 
 enum Event {
     ServerReady(Server),
@@ -84,6 +88,30 @@ struct Session {
     was_focused: bool,
     /// Your own live; dropping it (logging out) ends it.
     broadcasting: Broadcasting,
+    /// The app's voice rooms; dropping it (logging out) leaves them.
+    rooms: Option<VoiceSession>,
+}
+
+/// A room the server named but hasn't listed yet (`UNLISTED_ROOM_NAME`).
+const UNLISTED_ROOM_NAME: &str = "Sala de voz";
+
+impl Session {
+    /// What decides where the app is (`PlaceInput`).
+    fn place_input(&self) -> PlaceInput<'_> {
+        let rooms = self.rooms.as_ref().map(VoiceSession::state);
+        let voice_room = rooms.and_then(|state| {
+            let id = state.room_id.as_deref()?;
+            let name = state
+                .room()
+                .map_or(UNLISTED_ROOM_NAME, |room| room.name.as_str());
+            Some(VoiceRoomSeat { id, name })
+        });
+        PlaceInput {
+            discord: &self.voice,
+            voice_room,
+            voice_room_unsettled: rooms.is_none_or(|state| !state.connected || state.rejoining),
+        }
+    }
 }
 
 impl Session {
@@ -102,6 +130,7 @@ impl Session {
             selected_guild: None,
             was_focused: true,
             broadcasting: Broadcasting::default(),
+            rooms: None,
         }
     }
 }
@@ -177,6 +206,57 @@ impl JanjaApp {
                 }
             }
         }
+        self.poll_voice_rooms();
+    }
+
+    /// Takes in what the voice socket said; a seat taken or left moves the player too.
+    fn poll_voice_rooms(&mut self) {
+        let Some(rooms) = self.session.as_mut().and_then(|s| s.rooms.as_mut()) else {
+            return;
+        };
+        for outcome in rooms.poll() {
+            match outcome {
+                Outcome::SessionInvalid => {
+                    self.log_out();
+                    return;
+                }
+                Outcome::OpenTransmit { room_id, guild_id } => {
+                    self.open_transmit_from_activity(room_id, guild_id);
+                }
+            }
+        }
+        self.follow_place();
+    }
+
+    /// "Compartilhar tela" in the Discord Activity: the window comes up with the Transmitir
+    /// dialog for that room; nothing already going is ended for you.
+    fn open_transmit_from_activity(&mut self, room_id: String, guild_id: Option<String>) {
+        self.events
+            .ctx
+            .send_viewport_cmd(egui::ViewportCommand::Focus);
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if session.broadcasting.is_live() {
+            return;
+        }
+        let here = place::transmit_place(&session.place_input());
+        let name = here
+            .filter(|place| place.room_id == room_id)
+            .map_or_else(|| "canal de voz".to_owned(), |place| place.name);
+        let kind = if crate::relay::voice_room_id_of_live(&room_id).is_some() {
+            PlaceKind::VoiceRoom
+        } else {
+            PlaceKind::Discord
+        };
+        let place = LivePlace {
+            kind,
+            room_id,
+            guild_id,
+            name,
+        };
+        let settings = self.paths.broadcast_settings.clone();
+        session.broadcasting.transmit_clicked(Some(place), settings);
     }
 
     fn server_ready(&mut self, server: Server) {
@@ -223,6 +303,18 @@ impl JanjaApp {
         if session.poller.is_some() {
             return;
         }
+        let ctx = self.events.ctx.clone();
+        session.rooms = Some(VoiceSession::start(
+            &self.runtime,
+            voice_rooms_session::Endpoints {
+                url: server.voice_socket_url(),
+                session: session.login.session.clone(),
+                name: session.login.user.display_name().to_owned(),
+                avatar_url: session.login.user.avatar_url.clone(),
+            },
+            self.paths.voice_settings.clone(),
+            Arc::new(move || ctx.request_repaint()),
+        ));
         let events = self.events.clone();
         session.poller = Some(voice::start(
             &self.runtime,
@@ -237,7 +329,11 @@ impl JanjaApp {
         let (Some(server), Some(session)) = (&self.server, &mut self.session) else {
             return;
         };
-        let next = place::player_place(&session.voice, session.is_admin != Some(false));
+        let next = place::player_place(
+            &session.place_input(),
+            session.place.as_ref(),
+            session.is_admin != Some(false),
+        );
         let same_room =
             next.as_ref().map(|p| &p.room_id) == session.place.as_ref().map(|p| &p.room_id);
         if same_room {
@@ -388,13 +484,21 @@ impl JanjaApp {
             }
             ShellAction::Transmit => {
                 if let Some(session) = &mut self.session {
-                    let place = place::transmit_place(&session.voice);
+                    let place = place::transmit_place(&session.place_input());
                     let settings = self.paths.broadcast_settings.clone();
                     session.broadcasting.transmit_clicked(place, settings);
                 }
             }
             // "Conectar celular" (phase 6).
             ShellAction::ConnectPhone => {}
+            ShellAction::Voice(VoiceAction::PickLive { room_id, slot }) => {
+                self.pick(&room_id, slot);
+            }
+            ShellAction::Voice(action) => {
+                if let Some(rooms) = self.session.as_mut().and_then(|s| s.rooms.as_mut()) {
+                    apply_voice_action(rooms, action);
+                }
+            }
         }
     }
 
@@ -456,7 +560,7 @@ impl JanjaApp {
         let selected = wanted
             .and_then(|guild| servers.iter().position(|server| &server.guild_id == guild))
             .or_else(|| (!servers.is_empty()).then_some(0));
-        let transmit = place::transmit_place(&session.voice);
+        let transmit = place::transmit_place(&session.place_input());
         let watching = session.player.as_ref().and_then(|player| {
             let slot = player.watch.current()?.slot;
             Some((session.player_room.as_deref()?, slot))
@@ -485,6 +589,8 @@ impl JanjaApp {
             watched_name,
             is_live: session.broadcasting.is_live(),
             audience: session.broadcasting.audience(),
+            rooms: session.rooms.as_ref(),
+            broadcasts: &session.broadcasts,
         };
         let output = shell::show(ui, rect, &model);
         let mut stage_action = None;
@@ -506,11 +612,8 @@ impl JanjaApp {
         let (Some(server), Some(session)) = (&self.server, &mut self.session) else {
             return;
         };
-        let here = place::transmit_place(&session.voice);
-        let known = session.voice != VoiceState::Unknown;
-        session
-            .broadcasting
-            .where_you_are(here.as_ref().map(|p| p.room_id.as_str()), known);
+        let (known, here) = place::whereabouts(&session.place_input());
+        session.broadcasting.where_you_are(&here, known);
         let connection = Connection {
             runtime: &self.runtime,
             events: &self.events,
@@ -564,5 +667,34 @@ impl eframe::App for JanjaApp {
         }
         chrome::title_bar(ui, bar);
         chrome::resize_edges(ui, window);
+    }
+}
+
+/// Hands what was clicked in the voice UI to the voice session.
+fn apply_voice_action(rooms: &mut VoiceSession, action: VoiceAction) {
+    match action {
+        VoiceAction::Create(name) => rooms.create_room(&name),
+        VoiceAction::Join(room_id) => rooms.join_room(&room_id),
+        VoiceAction::Leave => rooms.leave_room(),
+        VoiceAction::Delete(room_id) => rooms.delete_room(&room_id),
+        VoiceAction::SetEnabled(enabled) => rooms.set_enabled(enabled),
+        VoiceAction::ToggleMute => rooms.toggle_mute(),
+        VoiceAction::ToggleDeafen => rooms.toggle_deafen(),
+        VoiceAction::SetNoise(on) => rooms.set_noise_suppression(on),
+        VoiceAction::SetDevice(kind, id) => rooms.set_device(kind, &id),
+        VoiceAction::SetInputGain(gain) => rooms.set_input_gain(gain),
+        VoiceAction::SetSensitivity(db) => rooms.set_sensitivity(db),
+        VoiceAction::SetUserVolume(user_id, volume) => rooms.set_user_volume(&user_id, volume),
+        VoiceAction::ToggleMicTest => rooms.toggle_mic_test(),
+        VoiceAction::TestOutput => rooms.test_output(),
+        VoiceAction::OpenPanel(kind) => {
+            if kind != crate::voice::devices::DeviceKind::Input {
+                rooms.stop_test();
+            }
+            rooms.list_devices();
+        }
+        VoiceAction::ClosePanel => rooms.stop_test(),
+        // Opening a live goes through the player.
+        VoiceAction::PickLive { .. } => {}
     }
 }

@@ -54,7 +54,13 @@ isso torna a parte de vídeo viável em Rust.
      a taxa cai 20% quando a fila do upload cresce, até 30%, e volta aos poucos), som do
      computador inteiro quando o `audio-helper` não estiver lá (loopback do Windows, sem o som
      do próprio Janja), e a prévia da própria live (clicar nela na barra lateral).
-5. **Voz** — as salas de voz do app (lista, entrar, lives delas), entrar no canal, microfone, sensibilidade, volume por pessoa, dispositivos.
+5. **Voz** — a seção "Salas de voz" igual à de hoje (criar, entrar, sair, excluir e ligar ou
+   desligar para todos, só admin), quem está em cada sala com o anel de quem fala, o "AO VIVO"
+   das lives da sala, o menu "Volume do usuário" (até 200%), a barra "Voz conectada" com
+   microfone, fone e cancelamento de ruído, e os painéis de entrada e saída (dispositivo,
+   volume do microfone, sensibilidade, "Testar microfone", "Testar saída"). Opus 48 kHz a
+   40 kbps, cancelamento de ruído com RNNoise (`nnnoiseless`), volta sozinho para a sala se a
+   conexão cair. Sem equivalente em Rust: o cancelamento de eco e o ganho automático do Chromium.
 6. **Acabamento** — bandeja, uma instância só, links `janja://`, notificações (entre elas
    "Sua transmissão parou" e "Alguém bateu na porta"), atualização
    pelo GitHub, enquete, "Conectar celular" (o botão já está lá), instalador.

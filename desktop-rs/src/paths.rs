@@ -17,6 +17,8 @@ pub struct Paths {
     pub player_settings: PathBuf,
     /// The Transmitir dialog's choices (`broadcast::choice::Choice`).
     pub broadcast_settings: PathBuf,
+    /// Microphone, sensitivity, devices and each person's volume (`voice::prefs`).
+    pub voice_settings: PathBuf,
 }
 
 impl Paths {
@@ -32,6 +34,7 @@ impl Paths {
             lol_history: folder.join("lol-history.json"),
             player_settings: folder.join("player.json"),
             broadcast_settings: folder.join("broadcast.json"),
+            voice_settings: folder.join("voice.json"),
         })
     }
 }
