@@ -21,6 +21,15 @@ const CLOSE: &str = "Entendi";
 /// What each version brought, newest first.
 const NOTES: &[Notes] = &[
     Notes {
+        version: "1.0.5",
+        title: "Novidades da Janja 1.0.5",
+        intro: "O que mudou:",
+        items: &[
+            "Picture-in-picture: o botão novo no player leva a live pra uma janelinha sempre no topo, que você arrasta e redimensiona.",
+            "Várias lives ao mesmo tempo: passe o mouse em quem está ao vivo e clique no +. Até 4 lives em grade, cada uma com seu volume e um X pra fechar.",
+        ],
+    },
+    Notes {
         version: "1.0.4",
         title: "Novidades da Janja 1.0.4",
         intro: "O que mudou:",
