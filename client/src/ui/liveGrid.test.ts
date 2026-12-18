@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import { GRID_GAP, MAX_LIVES, gridCells } from "./liveGrid.js";
 
 describe("live grid", () => {
-  it("puts two lives side by side on a wide player and stacked on a tall one", () => {
-    const wide = gridCells(1600, 600, 2);
-    expect(wide[0]!.y).toBe(wide[1]!.y);
-    expect(wide[0]!.x + wide[0]!.width).toBeLessThan(wide[1]!.x);
-
-    const tall = gridCells(600, 1000, 2);
-    expect(tall[0]!.x).toBe(tall[1]!.x);
-    expect(tall[0]!.y + tall[0]!.height).toBeLessThan(tall[1]!.y);
+  it("always puts two lives side by side", () => {
+    for (const [width, height] of [
+      [1600, 600],
+      [600, 1000],
+    ] as const) {
+      const cells = gridCells(width, height, 2);
+      expect(cells[0]!.y).toBe(cells[1]!.y);
+      expect(cells[0]!.x + cells[0]!.width).toBeLessThan(cells[1]!.x);
+    }
   });
 
   it("makes two rows of two for four lives", () => {

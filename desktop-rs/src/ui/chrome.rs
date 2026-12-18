@@ -96,11 +96,11 @@ pub fn title_bar(ui: &mut Ui, rect: Rect) {
     }
 }
 
-fn edge_at(window: Rect, pointer: egui::Pos2) -> Option<ResizeDirection> {
-    let west = pointer.x - window.left() < RESIZE_BORDER;
-    let east = window.right() - pointer.x < RESIZE_BORDER;
-    let north = pointer.y - window.top() < RESIZE_BORDER;
-    let south = window.bottom() - pointer.y < RESIZE_BORDER;
+pub(super) fn edge_at(window: Rect, pointer: egui::Pos2, border: f32) -> Option<ResizeDirection> {
+    let west = pointer.x - window.left() < border;
+    let east = window.right() - pointer.x < border;
+    let north = pointer.y - window.top() < border;
+    let south = window.bottom() - pointer.y < border;
     match (north, south, west, east) {
         (true, _, true, _) => Some(ResizeDirection::NorthWest),
         (true, _, _, true) => Some(ResizeDirection::NorthEast),
@@ -125,13 +125,18 @@ fn cursor_for(direction: ResizeDirection) -> CursorIcon {
 
 /// Lets the window be resized from its edges; nothing while maximized.
 pub fn resize_edges(ui: &Ui, window: Rect) {
+    resize_edges_within(ui, window, RESIZE_BORDER);
+}
+
+/// Same, with a border `border` points wide (the picture-in-picture's is wider).
+pub fn resize_edges_within(ui: &Ui, window: Rect, border: f32) {
     if is_maximized(ui) {
         return;
     }
     let (pointer, pressed) = ui
         .ctx()
         .input(|input| (input.pointer.hover_pos(), input.pointer.primary_pressed()));
-    let Some(direction) = pointer.and_then(|pointer| edge_at(window, pointer)) else {
+    let Some(direction) = pointer.and_then(|pointer| edge_at(window, pointer, border)) else {
         return;
     };
     ui.ctx().set_cursor_icon(cursor_for(direction));
@@ -148,17 +153,17 @@ mod tests {
     #[test]
     fn finds_the_edge_under_the_pointer() {
         let window = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 600.0));
-        assert_eq!(edge_at(window, pos2(400.0, 300.0)), None);
+        assert_eq!(edge_at(window, pos2(400.0, 300.0), RESIZE_BORDER), None);
         assert_eq!(
-            edge_at(window, pos2(1.0, 1.0)),
+            edge_at(window, pos2(1.0, 1.0), RESIZE_BORDER),
             Some(ResizeDirection::NorthWest)
         );
         assert_eq!(
-            edge_at(window, pos2(799.0, 300.0)),
+            edge_at(window, pos2(799.0, 300.0), RESIZE_BORDER),
             Some(ResizeDirection::East)
         );
         assert_eq!(
-            edge_at(window, pos2(400.0, 598.0)),
+            edge_at(window, pos2(400.0, 598.0), RESIZE_BORDER),
             Some(ResizeDirection::South)
         );
     }

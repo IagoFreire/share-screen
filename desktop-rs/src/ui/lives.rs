@@ -19,6 +19,8 @@ use crate::relay::room::{self, Endpoints, RoomConnection, RoomEvent, RoomTarget}
 pub const MAX_LIVES: usize = 4;
 /// Between the tiles of the grid.
 const GRID_GAP: f32 = 8.0;
+/// Lives per row: two side by side, a second row for the third and fourth.
+const GRID_COLUMNS: usize = 2;
 
 /// One of the lives on the stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,21 +271,13 @@ impl<'a> Names<'a> {
     }
 }
 
-/// Where `count` tiles go in `area`: the columns that give each 16:9 picture the most
-/// room, rows filled left to right, a short last row centered.
+/// Where `count` tiles go in `area`: two side by side whatever the window's shape (three
+/// or four make two rows of two), rows filled left to right, a short last row centered.
 pub fn grid_cells(area: Rect, count: usize) -> Vec<Rect> {
     if count == 0 {
         return Vec::new();
     }
-    let fit = |columns: usize| {
-        let rows = count.div_ceil(columns);
-        let width = (area.width() - GRID_GAP * (columns as f32 - 1.0)) / columns as f32;
-        let height = (area.height() - GRID_GAP * (rows as f32 - 1.0)) / rows as f32;
-        (width / 16.0).min(height / 9.0)
-    };
-    let columns = (1..=count)
-        .max_by(|a, b| fit(*a).total_cmp(&fit(*b)))
-        .unwrap_or(1);
+    let columns = count.min(GRID_COLUMNS);
     let rows = count.div_ceil(columns);
     let size = vec2(
         (area.width() - GRID_GAP * (columns as f32 - 1.0)) / columns as f32,
@@ -378,11 +372,11 @@ mod tests {
     }
 
     #[test]
-    fn two_lives_sit_side_by_side_on_a_wide_stage_and_stacked_on_a_tall_one() {
-        let wide = grid_cells(area(1600.0, 600.0), 2);
-        assert!(wide[0].top() == wide[1].top() && wide[0].right() < wide[1].left());
-        let tall = grid_cells(area(600.0, 1000.0), 2);
-        assert!(tall[0].left() == tall[1].left() && tall[0].bottom() < tall[1].top());
+    fn two_lives_always_sit_side_by_side() {
+        for stage in [area(1600.0, 600.0), area(600.0, 1000.0)] {
+            let cells = grid_cells(stage, 2);
+            assert!(cells[0].top() == cells[1].top() && cells[0].right() < cells[1].left());
+        }
     }
 
     #[test]

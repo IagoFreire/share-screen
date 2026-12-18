@@ -24,6 +24,9 @@ const MIN_SIZE: egui::Vec2 = egui::Vec2::new(240.0, 135.0);
 const CORNER_MARGIN: egui::Vec2 = egui::Vec2::new(24.0, 72.0);
 /// The buttons' strip along the top, shown while the pointer is over the window.
 const BAR_HEIGHT: f32 = 48.0;
+/// How close to the edge a press resizes rather than moves: a small window needs a
+/// wider grip than the main one's.
+const RESIZE_BORDER: f32 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PipAction {
@@ -162,7 +165,12 @@ fn draw(ui: &mut Ui, screen: &Screen, shared: &Shared) {
         ui.scope_id().with("pip-body"),
         Sense::click_and_drag(),
     );
-    if body.drag_started() {
+    // A press on the border resizes instead (chrome::resize_edges below): moving the
+    // window as well would cancel that resize.
+    let on_border = ctx
+        .input(|input| input.pointer.press_origin())
+        .is_some_and(|origin| chrome::edge_at(window, origin, RESIZE_BORDER).is_some());
+    if body.drag_started() && !on_border {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
     if body.double_clicked() {
@@ -182,7 +190,7 @@ fn draw(ui: &mut Ui, screen: &Screen, shared: &Shared) {
             shared.push(&ctx, action);
         }
     }
-    chrome::resize_edges(ui, window);
+    chrome::resize_edges_within(ui, window, RESIZE_BORDER);
 }
 
 /// The title and the buttons along the top, over a fading shadow.

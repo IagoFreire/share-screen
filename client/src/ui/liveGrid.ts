@@ -1,7 +1,7 @@
 /**
  * Where each live goes when several play at once (the Activity's grid; the Janja app's
- * desktop-rs/src/ui/lives.rs does the same): the column count that gives each 16:9
- * picture the most room, rows filled left to right, a short last row centered.
+ * desktop-rs/src/ui/lives.rs does the same): two side by side whatever the player's
+ * shape, three or four in two rows of two, a short last row centered.
  */
 
 /** Between the tiles, in CSS pixels. */
@@ -9,6 +9,9 @@ export const GRID_GAP = 8;
 
 /** At most this many lives on screen together, the main one included. */
 export const MAX_LIVES = 4;
+
+/** Lives per row. */
+const GRID_COLUMNS = 2;
 
 export interface Cell {
   x: number;
@@ -27,16 +30,7 @@ function cellSize(width: number, height: number, count: number, columns: number)
 
 export function gridCells(width: number, height: number, count: number): Cell[] {
   if (count <= 0) return [];
-  let columns = 1;
-  let best = -Infinity;
-  for (let candidate = 1; candidate <= count; candidate++) {
-    const size = cellSize(width, height, count, candidate);
-    const fit = Math.min(size.width / 16, size.height / 9);
-    if (fit > best) {
-      best = fit;
-      columns = candidate;
-    }
-  }
+  const columns = Math.min(count, GRID_COLUMNS);
   const size = cellSize(width, height, count, columns);
   return Array.from({ length: count }, (_, index) => {
     const row = Math.floor(index / columns);
