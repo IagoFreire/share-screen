@@ -1,6 +1,7 @@
 //! "Novidades": shown once after an update, over the app, with what changed. It keeps the
 //! last version it showed (or skipped) in `whats_new.json`. A fresh install has nothing
 //! to compare with and shows nothing; replacing the Electron app counts as an update.
+//! Every release adds its notes here; skipping versions shows what all of them brought.
 
 use std::path::PathBuf;
 
@@ -18,19 +19,30 @@ const BULLET_WIDTH: f32 = 16.0;
 const CLOSE: &str = "Entendi";
 
 /// What each version brought, newest first.
-const NOTES: &[Notes] = &[Notes {
-    version: "1.0.0",
-    title: "Novidades da Janja 1.0",
-    intro: "A Janja foi refeita do zero. Por fora é o mesmo app; por dentro, ficou bem mais leve:",
-    items: &[
-        "Ocupa 27 MB no PC, contra 373 MB antes, e abre na metade do tempo.",
-        "Assistir uma live gasta metade do processador: o vídeo agora é decodificado e desenhado pela placa de vídeo.",
-        "O som da live chega com menos atraso.",
-        "Roda num processo só, no lugar de cinco, e usa menos memória.",
-        "Seu login e as configurações do LoL vieram junto.",
-        "Na voz, prefira fone: o cancelamento de eco ainda não chegou nesta versão.",
-    ],
-}];
+const NOTES: &[Notes] = &[
+    Notes {
+        version: "1.0.3",
+        title: "Novidades da Janja 1.0.3",
+        intro: "Correções desde a 1.0:",
+        items: &[
+            "No Windows 10, a borda amarela não aparece mais na live, nem transmitindo a tela, nem uma janela.",
+            "A tela cheia ocupa a tela toda, sem a faixa preta embaixo, e volta ao tamanho certo ao sair.",
+        ],
+    },
+    Notes {
+        version: "1.0.0",
+        title: "Novidades da Janja 1.0",
+        intro: "A Janja foi refeita do zero. Por fora é o mesmo app; por dentro, ficou bem mais leve:",
+        items: &[
+            "Ocupa 27 MB no PC, contra 373 MB antes, e abre na metade do tempo.",
+            "Assistir uma live gasta metade do processador: o vídeo agora é decodificado e desenhado pela placa de vídeo.",
+            "O som da live chega com menos atraso.",
+            "Roda num processo só, no lugar de cinco, e usa menos memória.",
+            "Seu login e as configurações do LoL vieram junto.",
+            "Na voz, prefira fone: o cancelamento de eco ainda não chegou nesta versão.",
+        ],
+    },
+];
 
 struct Notes {
     version: &'static str,
@@ -44,20 +56,44 @@ struct Seen {
     seen: Option<String>,
 }
 
+/// What the dialog shows: one version's notes, or several versions' put together.
+#[derive(Debug)]
+struct Shown {
+    title: &'static str,
+    intro: &'static str,
+    items: Vec<&'static str>,
+}
+
 pub struct WhatsNew {
-    notes: &'static Notes,
+    shown: Shown,
     path: PathBuf,
 }
 
-/// The newest notes, if this start is the first since they came: after an update from a
-/// version older than them, or replacing the Electron app (which kept no record).
-fn should_show(seen: Option<&str>, came_from_electron: bool) -> Option<&'static Notes> {
-    let notes = NOTES.first()?;
-    let updated = match seen {
-        Some(seen) => older(seen, notes.version),
-        None => came_from_electron,
+/// The notes this start is the first to see, oldest first: after an update, those newer
+/// than the version last seen; after replacing the Electron app (which kept no record),
+/// all of them, introduced by the first (the rewrite).
+fn should_show(seen: Option<&str>, came_from_electron: bool) -> Option<Shown> {
+    let pending: Vec<&'static Notes> = NOTES
+        .iter()
+        .rev()
+        .filter(|notes| match seen {
+            Some(seen) => older(seen, notes.version),
+            None => came_from_electron,
+        })
+        .collect();
+    let lead = if seen.is_none() {
+        pending.first()?
+    } else {
+        pending.last()?
     };
-    updated.then_some(notes)
+    Some(Shown {
+        title: lead.title,
+        intro: lead.intro,
+        items: pending
+            .iter()
+            .flat_map(|notes| notes.items.iter().copied())
+            .collect(),
+    })
 }
 
 fn older(seen: &str, version: &str) -> bool {
@@ -79,7 +115,7 @@ impl WhatsNew {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         match should_show(seen.seen.as_deref(), came_from_electron) {
-            Some(notes) => Some(Self { notes, path }),
+            Some(shown) => Some(Self { shown, path }),
             None => {
                 remember(&path);
                 None
@@ -89,7 +125,7 @@ impl WhatsNew {
 
     /// Draws the dialog over `area`; true once it closed (and is remembered).
     pub fn show(&self, ctx: &egui::Context, area: Rect) -> bool {
-        let notes = self.notes;
+        let notes = &self.shown;
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         let (pressed, backdrop) = dialog::show_modal(ctx, "whats-new", area, |ui| {
             let width = WIDTH.min(area.width() - 2.0 * dialog::BACKDROP_PADDING);
@@ -175,8 +211,12 @@ mod tests {
     }
 
     #[test]
-    fn coming_from_the_electron_app_shows_the_notes() {
-        assert!(should_show(None, true).is_some());
+    fn coming_from_the_electron_app_shows_every_note_led_by_the_rewrite() {
+        let shown = should_show(None, true).expect("notes");
+        assert_eq!(shown.title, "Novidades da Janja 1.0");
+        let all: usize = NOTES.iter().map(|notes| notes.items.len()).sum();
+        assert_eq!(shown.items.len(), all);
+        assert_eq!(shown.items[0], NOTES.last().expect("notes").items[0]);
     }
 
     #[test]
@@ -186,8 +226,23 @@ mod tests {
     }
 
     #[test]
-    fn a_later_fix_does_not_show_the_same_notes_again() {
+    fn an_update_shows_only_the_versions_not_seen_yet() {
+        let shown = should_show(Some("1.0.0"), false).expect("notes");
+        assert_eq!(shown.title, NOTES[0].title);
+        assert_eq!(shown.items, NOTES[0].items);
+    }
+
+    #[test]
+    fn the_running_version_seen_shows_nothing() {
         assert!(should_show(Some(VERSION), false).is_none());
-        assert!(should_show(Some("1.0.0"), true).is_none());
+        assert!(should_show(Some(VERSION), true).is_none());
+    }
+
+    #[test]
+    fn every_release_has_notes() {
+        assert_eq!(
+            NOTES[0].version, VERSION,
+            "add this version's notes to NOTES"
+        );
     }
 }
