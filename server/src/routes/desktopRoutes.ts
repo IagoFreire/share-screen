@@ -12,7 +12,7 @@ export interface DesktopRouterDeps {
   exchangeCode(code: string): Promise<{ access_token: string }>;
   fetchUser(accessToken: string): Promise<DesktopUser>;
   /** Rejects (VoiceLookupError) when Discord couldn't answer, resolves null when not in voice. */
-  locateVoice(userId: string): Promise<VoiceLocation | null>;
+  locateVoice(userId: string, options?: { fresh?: boolean }): Promise<VoiceLocation | null>;
   /** "Conectar celular" hands codes out; "Entrar com código" takes one from the phone's sibling, the Activity or another PC. */
   pairCodes: Pick<PairCodes, "issue" | "redeem">;
   now(): number;
@@ -96,9 +96,11 @@ export function createDesktopRouter(deps: DesktopRouterDeps): Router {
 
   // A failed lookup is a 503, never `location: null`: the app keeps showing the last
   // known channel through a Discord hiccup instead of flashing "not in a voice channel".
-  router.get("/voice", sessionGuard, async (_req, res) => {
+  // `?fresh=1` (the app's window came back into focus) skips the short result cache.
+  router.get("/voice", sessionGuard, async (req, res) => {
     try {
-      res.json({ location: await deps.locateVoice(res.locals.userId as string) });
+      const fresh = req.query.fresh === "1";
+      res.json({ location: await deps.locateVoice(res.locals.userId as string, { fresh }) });
     } catch (error) {
       console.warn("Desktop voice lookup failed:", error);
       res.status(503).json({ error: "voice-lookup-failed" });

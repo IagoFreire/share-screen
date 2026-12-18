@@ -81,9 +81,9 @@ describe("GET /api/desktop/voice", () => {
     channelName: "Jogando",
   };
 
-  async function voiceAs(base: string): Promise<Response> {
+  async function voiceAs(base: string, query = ""): Promise<Response> {
     const login = (await (await postLogin(base, { code: "abc" })).json()) as { session: string };
-    return fetch(`${base}/voice`, { headers: { Authorization: `Bearer ${login.session}` } });
+    return fetch(`${base}/voice${query}`, { headers: { Authorization: `Bearer ${login.session}` } });
   }
 
   it("voice returns the location for the session's user", async () => {
@@ -100,6 +100,21 @@ describe("GET /api/desktop/voice", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ location: LOCATION });
     expect(asked).toEqual(["42"]);
+  });
+
+  it("voice passes ?fresh=1 on as a fresh lookup", async () => {
+    const asked: Array<boolean | undefined> = [];
+    const base = await start({
+      locateVoice: async (_userId, options) => {
+        asked.push(options?.fresh);
+        return null;
+      },
+    });
+
+    await voiceAs(base);
+    await voiceAs(base, "?fresh=1");
+
+    expect(asked).toEqual([false, true]);
   });
 
   it("voice maps a failed lookup to 503", async () => {

@@ -26,6 +26,11 @@ pub enum VoiceLookup {
     Failed,
 }
 
+fn voice_url(origin: &str, fresh: bool) -> String {
+    let query = if fresh { "?fresh=1" } else { "" };
+    format!("{origin}/api/desktop/voice{query}")
+}
+
 #[derive(serde::Deserialize)]
 struct VoiceBody {
     location: Option<VoiceLocation>,
@@ -110,10 +115,11 @@ impl Server {
     }
 
     /// GET /api/desktop/voice: which Discord voice channel the session's user is in.
-    pub async fn voice_lookup(&self, session: &str) -> VoiceLookup {
+    /// `fresh` skips the relay's few-second cache (a relay without it ignores the query).
+    pub async fn voice_lookup(&self, session: &str, fresh: bool) -> VoiceLookup {
         let response = self
             .http
-            .get(format!("{}/api/desktop/voice", self.origin))
+            .get(voice_url(&self.origin, fresh))
             .bearer_auth(session)
             .send()
             .await;
@@ -215,6 +221,18 @@ pub fn normalize_code(typed: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fresh_voice_lookup_asks_past_the_relay_cache() {
+        assert_eq!(
+            voice_url("https://a.dev", false),
+            "https://a.dev/api/desktop/voice"
+        );
+        assert_eq!(
+            voice_url("https://a.dev", true),
+            "https://a.dev/api/desktop/voice?fresh=1"
+        );
+    }
 
     #[test]
     fn reads_a_six_digit_code_with_or_without_the_space() {

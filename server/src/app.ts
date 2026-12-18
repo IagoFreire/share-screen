@@ -13,6 +13,7 @@ import { matchPush } from "./push/matchPush.js";
 import { createPairCodes } from "./auth/pairCodes.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
+const HTTP_TOO_MANY_REQUESTS = 429;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Built client bundle (client/dist), served as static files so the relay is a single process/port.
@@ -45,7 +46,7 @@ function createDesktopApi(): express.RequestHandler {
   return createDesktopRouter({
     exchangeCode: (code) => exchangeCodeForToken(code, config.desktopRedirectUri),
     fetchUser: fetchDiscordUser,
-    locateVoice: (userId) => voiceLocator.locate(userId),
+    locateVoice: (userId, options) => voiceLocator.locate(userId, options),
     pairCodes,
     now: Date.now,
     secret: config.sessionSecret,
@@ -86,7 +87,9 @@ async function fetchWithBotToken(apiPath: string): Promise<{ status: number; bod
   const response = await fetch(`${DISCORD_API_BASE}${apiPath}`, {
     headers: { Authorization: `Bot ${config.discordBotToken}` },
   });
-  const body: unknown = response.ok ? await response.json() : null;
+  // A 429's body says how long to wait (retry_after); the locator may wait it out.
+  const hasBody = response.ok || response.status === HTTP_TOO_MANY_REQUESTS;
+  const body: unknown = hasBody ? await response.json().catch(() => null) : null;
   return { status: response.status, body };
 }
 

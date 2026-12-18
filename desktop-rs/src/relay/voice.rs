@@ -1,6 +1,8 @@
 //! Which Discord voice channel the user is in, asked of the relay every 15 seconds and
 //! whenever the window comes back into focus (voicePoller.ts): the bot has no live
-//! gateway feed, so polling is how a channel switch gets noticed.
+//! gateway feed, so polling is how a channel switch gets noticed. A failed lookup is
+//! asked again soon (2, 4, 8 s, then every 15 s), not a whole interval later: the first
+//! one failing used to leave "Procurando seu canal…" up for 15 seconds or more.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +16,8 @@ use crate::server::{Server, VoiceLookup};
 
 /// `VOICE_POLL_INTERVAL_MS`.
 const POLL_INTERVAL: Duration = Duration::from_secs(15);
+/// The wait after a first failed lookup; it doubles up to `POLL_INTERVAL`.
+const FIRST_RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceState {
@@ -66,6 +70,18 @@ pub fn state_after(lookup: &VoiceLookup) -> Option<VoiceState> {
     }
 }
 
+/// How long to wait before asking again; `failures` counts failed lookups in a row,
+/// this one included.
+pub fn wait_after(lookup: &VoiceLookup, failures: u32) -> Duration {
+    if *lookup != VoiceLookup::Failed || failures == 0 {
+        return POLL_INTERVAL;
+    }
+    let doublings = failures.saturating_sub(1).min(8);
+    FIRST_RETRY
+        .saturating_mul(1 << doublings)
+        .min(POLL_INTERVAL)
+}
+
 pub fn start(
     runtime: &Handle,
     server: Server,
@@ -76,8 +92,17 @@ pub fn start(
     let woken = refresh.clone();
     let task = runtime.spawn(async move {
         let mut last = VoiceState::Unknown;
+        let mut failures = 0u32;
+        // The window coming back into focus asks past the relay's short cache: the user
+        // has most likely just joined a channel in Discord.
+        let mut fresh = false;
         loop {
-            let lookup = server.voice_lookup(&session).await;
+            let lookup = server.voice_lookup(&session, fresh).await;
+            failures = if lookup == VoiceLookup::Failed {
+                failures + 1
+            } else {
+                0
+            };
             if lookup == VoiceLookup::SessionInvalid {
                 notify(VoiceEvent::SessionInvalid);
                 return;
@@ -88,10 +113,10 @@ pub fn start(
                 last = state.clone();
                 notify(VoiceEvent::Changed(state));
             }
-            tokio::select! {
-                _ = tokio::time::sleep(POLL_INTERVAL) => {}
-                _ = woken.notified() => {}
-            }
+            fresh = tokio::select! {
+                _ = tokio::time::sleep(wait_after(&lookup, failures)) => false,
+                _ = woken.notified() => true,
+            };
         }
     });
     VoicePoller { task, refresh }
@@ -115,6 +140,24 @@ mod tests {
     fn a_failed_lookup_keeps_the_last_channel() {
         assert_eq!(state_after(&VoiceLookup::Failed), None);
         assert_eq!(state_after(&VoiceLookup::SessionInvalid), None);
+    }
+
+    #[test]
+    fn a_failed_lookup_is_asked_again_soon_then_backs_off() {
+        let waits: Vec<u64> = (1..=6)
+            .map(|failures| wait_after(&VoiceLookup::Failed, failures).as_secs())
+            .collect();
+        assert_eq!(waits, [2, 4, 8, 15, 15, 15]);
+        assert_eq!(wait_after(&VoiceLookup::Failed, u32::MAX), POLL_INTERVAL);
+    }
+
+    #[test]
+    fn an_answered_lookup_waits_the_whole_interval() {
+        assert_eq!(wait_after(&VoiceLookup::Found(None), 0), POLL_INTERVAL);
+        assert_eq!(
+            wait_after(&VoiceLookup::Found(Some(location())), 0),
+            POLL_INTERVAL
+        );
     }
 
     #[test]
