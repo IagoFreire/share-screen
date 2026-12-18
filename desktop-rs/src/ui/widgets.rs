@@ -248,15 +248,19 @@ pub fn initials(name: &str) -> String {
     letters.to_uppercase()
 }
 
-/// A round avatar: the Discord picture when there is one, colored initials otherwise.
+/// A round avatar: the Discord picture when there is one, colored initials otherwise --
+/// also when the picture won't load (an address saved before the person changed their
+/// picture on Discord no longer exists), where egui would draw its red warning sign.
 pub fn paint_avatar(ui: &Ui, rect: Rect, name: &str, url: Option<&str>, seed: &str) {
     let radius = CornerRadius::same((rect.width() / 2.0).round() as u8);
     if let Some(url) = url {
-        Image::from_uri(url.to_owned())
+        let image = Image::from_uri(url.to_owned())
             .corner_radius(radius)
-            .fit_to_exact_size(rect.size())
-            .paint_at(ui, rect);
-        return;
+            .fit_to_exact_size(rect.size());
+        if image.load_for_size(ui.ctx(), rect.size()).is_ok() {
+            image.paint_at(ui, rect);
+            return;
+        }
     }
     ui.painter().rect_filled(rect, radius, color_for(seed));
     let letter: String = initials(name).chars().take(1).collect();
