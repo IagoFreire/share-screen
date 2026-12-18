@@ -9,7 +9,7 @@ use super::compress_text::{describe, duration, file_name, megabytes, percent, th
 use super::dialog::{self, ButtonKind};
 use super::theme::{self, Weight};
 use super::widgets::{Icon, paint_icon, paint_text};
-use crate::compress::plan::{self, Source, Verdict};
+use crate::compress::plan::{self, LIMIT_BYTES, Source, Verdict};
 use crate::compress::{self, Compressor, State};
 
 const MAX_WIDTH: f32 = 620.0;
@@ -247,14 +247,12 @@ enum Outcome {
     Planned(plan::Plan),
     Made(u64),
     Fits,
-    TooLong(u32),
 }
 
 fn preview_of(state: &State) -> Option<(Source, Outcome)> {
     let from_verdict = |verdict: &Verdict| match *verdict {
         Verdict::Fits => Outcome::Fits,
         Verdict::Squeeze(plan) => Outcome::Planned(plan),
-        Verdict::TooLong { max_seconds } => Outcome::TooLong(max_seconds),
     };
     match state {
         State::Chosen {
@@ -286,6 +284,7 @@ struct Telling {
 
 fn tell(source: &Source, outcome: Outcome) -> Telling {
     match outcome {
+        Outcome::Planned(plan) if plan.expected_bytes > LIMIT_BYTES => strongest(source, &plan),
         Outcome::Planned(plan) => {
             let cut = plan::quality_cut(source, &plan);
             Telling {
@@ -299,6 +298,25 @@ fn tell(source: &Source, outcome: Outcome) -> Telling {
                 big_color: cut_color(cut),
                 title: "de qualidade a menos para caber".to_owned(),
                 detail: changes(source, &plan),
+            }
+        }
+        Outcome::Made(bytes) if bytes > LIMIT_BYTES => {
+            let cut = (1.0 - bytes as f64 / source.bytes.max(1) as f64).clamp(0.0, 1.0);
+            Telling {
+                after_label: "FICOU COM",
+                after_value: megabytes(bytes),
+                after_color: theme::ERROR,
+                kept: (1.0 - cut) as f32,
+                bar_color: theme::ERROR,
+                caption: format!("{}% menor, ainda acima do limite", percent(cut)),
+                big: format!("−{}%", percent(cut)),
+                big_color: cut_color(cut),
+                title: "Compactação máxima, mas ainda passa de 20 MB".to_owned(),
+                detail: format!(
+                    "{} → {}. Corte o vídeo para mandar no Discord.",
+                    megabytes(source.bytes),
+                    megabytes(bytes)
+                ),
             }
         }
         Outcome::Made(bytes) => {
@@ -328,21 +346,27 @@ fn tell(source: &Source, outcome: Outcome) -> Telling {
             title: "Não precisa perder qualidade".to_owned(),
             detail: "Esse vídeo já cabe no Discord do jeito que está.".to_owned(),
         },
-        Outcome::TooLong(max_seconds) => Telling {
-            after_label: "DEPOIS DE COMPACTAR",
-            after_value: "Não cabe".to_owned(),
-            after_color: theme::ERROR,
-            kept: 1.0,
-            bar_color: theme::ERROR,
-            caption: "Passaria do limite".to_owned(),
-            big: "—".to_owned(),
-            big_color: theme::ERROR,
-            title: "Longo demais para 20 MB".to_owned(),
-            detail: format!(
-                "Mesmo na qualidade mínima passaria do limite. Corte para até {} e tente de novo.",
-                duration(f64::from(max_seconds))
-            ),
-        },
+    }
+}
+
+/// A video too long for 20 MB: the strongest squeeze, and how long would fit.
+fn strongest(source: &Source, plan: &plan::Plan) -> Telling {
+    let cut = plan::quality_cut(source, plan);
+    Telling {
+        after_label: "NA COMPACTAÇÃO MÁXIMA",
+        after_value: format!("≈ {}", megabytes(plan.expected_bytes)),
+        after_color: theme::ERROR,
+        kept: (1.0 - cut) as f32,
+        bar_color: theme::ERROR,
+        caption: "Ainda passa do limite".to_owned(),
+        big: format!("−{}%", percent(cut)),
+        big_color: cut_color(cut),
+        title: "Não cabe em 20 MB: vai na compactação máxima".to_owned(),
+        detail: format!(
+            "{}. Para caber no Discord, corte para até {}.",
+            changes(source, plan),
+            duration(f64::from(plan::longest_that_fits(plan)))
+        ),
     }
 }
 
@@ -552,9 +576,11 @@ fn actions(ui: &mut Ui, column: &Column, state: &State, compressor: &Compressor)
 fn start_button(ui: &mut Ui, column: &Column, verdict: &Verdict, compressor: &Compressor) {
     let rect = column.row(ui, 44.0);
     let (label, enabled) = match verdict {
+        Verdict::Squeeze(plan) if plan.expected_bytes > LIMIT_BYTES => {
+            ("Compactar no máximo", true)
+        }
         Verdict::Squeeze(_) => ("Compactar para caber em 20 MB", true),
         Verdict::Fits => ("Já cabe no Discord", false),
-        Verdict::TooLong { .. } => ("Longo demais para 20 MB", false),
     };
     if dialog::button(ui, rect, label, ButtonKind::Primary, enabled) {
         compressor.start();
@@ -738,6 +764,38 @@ mod tests {
         assert_eq!(telling.big_color, theme::ERROR);
         assert!(telling.detail.contains("1920×1080 → 1280×720"));
         assert!(telling.detail.contains("60 fps"));
+    }
+
+    #[test]
+    fn a_film_goes_to_the_strongest_squeeze() {
+        let source = Source {
+            bytes: 3_011_000_000,
+            seconds: 8160.0,
+            width: 1920,
+            height: 800,
+            fps: 24.0,
+            has_audio: true,
+            rotation: 0,
+        };
+        let Verdict::Squeeze(plan) = plan::verdict(&source) else {
+            panic!("a film must be squeezed");
+        };
+        let telling = tell(&source, Outcome::Planned(plan));
+        assert_eq!(telling.after_label, "NA COMPACTAÇÃO MÁXIMA");
+        assert!(
+            telling.after_value.starts_with("≈ 2"),
+            "{}",
+            telling.after_value
+        );
+        assert!(
+            telling.detail.contains("corte para até 10 min"),
+            "{}",
+            telling.detail
+        );
+        assert_eq!(
+            tell(&source, Outcome::Made(250_000_000)).after_color,
+            theme::ERROR
+        );
     }
 
     #[test]

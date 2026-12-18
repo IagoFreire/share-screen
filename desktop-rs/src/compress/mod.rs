@@ -249,13 +249,12 @@ impl Job<'_> {
                 return Ok(Outcome::Cancelled);
             }
             let bytes = std::fs::metadata(&output)?.len();
-            if bytes <= LIMIT_BYTES {
+            // At the strongest squeeze the file is as small as it gets, even over 20 MB.
+            if bytes <= LIMIT_BYTES || plan::is_strongest(&plan) {
                 return Ok(Outcome::Done(output, bytes));
             }
             let _ = std::fs::remove_file(&output);
-            plan = plan::shrink(&plan, bytes, self.source.seconds).ok_or_else(|| {
-                anyhow::anyhow!("Mesmo na qualidade mínima o vídeo passou de 20 MB")
-            })?;
+            plan = plan::shrink(&plan, bytes, self.source.seconds);
         }
         anyhow::bail!("Não deu para fazer o vídeo caber em 20 MB")
     }

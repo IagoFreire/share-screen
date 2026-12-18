@@ -9,7 +9,8 @@ pub const LIMIT_BYTES: u64 = 20_000_000;
 const FIRST_FILL: f64 = 0.93;
 /// A try that came out too big is redone aiming this far under the limit.
 const RETRY_FILL: f64 = 0.94;
-/// Below this the picture turns to mush: the video is too long for 20 MB.
+/// Below this the picture turns to mush: a video too long for 20 MB gets this much, the
+/// strongest squeeze, and comes out bigger than the limit.
 pub const MIN_VIDEO_KBPS: u32 = 150;
 const AUDIO_KBPS: u32 = 128;
 const AUDIO_KBPS_LOW: u32 = 96;
@@ -50,11 +51,9 @@ pub struct Plan {
 pub enum Verdict {
     /// Already 20 MB or less.
     Fits,
+    /// Its `expected_bytes` passes the limit when not even the lowest bitrate fits: then
+    /// it is the strongest squeeze there is.
     Squeeze(Plan),
-    /// Not even the lowest bitrate fits; this is the longest that would.
-    TooLong {
-        max_seconds: u32,
-    },
 }
 
 impl Source {
@@ -81,13 +80,19 @@ pub fn verdict(source: &Source) -> Verdict {
         (true, false) => AUDIO_KBPS,
     };
     let video_kbps = total_kbps - f64::from(audio_kbps);
-    if video_kbps < f64::from(MIN_VIDEO_KBPS) {
-        let floor_bits = f64::from(MIN_VIDEO_KBPS + audio_kbps) * 1000.0;
-        return Verdict::TooLong {
-            max_seconds: (budget * 8.0 / floor_bits) as u32,
-        };
-    }
-    Verdict::Squeeze(shape(source, video_kbps as u32, audio_kbps))
+    let video_kbps = (video_kbps as u32).max(MIN_VIDEO_KBPS);
+    Verdict::Squeeze(shape(source, video_kbps, audio_kbps))
+}
+
+/// Whether a plan is already the strongest squeeze: nothing is left to take.
+pub fn is_strongest(plan: &Plan) -> bool {
+    plan.video_kbps <= MIN_VIDEO_KBPS
+}
+
+/// The longest video that fits 20 MB at the strongest squeeze, in seconds.
+pub fn longest_that_fits(plan: &Plan) -> u32 {
+    let floor_bits = f64::from(MIN_VIDEO_KBPS + plan.audio_kbps) * 1000.0;
+    (LIMIT_BYTES as f64 * FIRST_FILL * 8.0 / floor_bits) as u32
 }
 
 /// A plan for these bitrates: the picture and frame rate they can carry.
@@ -119,18 +124,15 @@ fn expected_bytes(kbps: u32, seconds: f64) -> u64 {
 }
 
 /// After a try came out at `produced` bytes, over the limit: the same plan with less
-/// video, or `None` when that would go below the floor.
-pub fn shrink(plan: &Plan, produced: u64, seconds: f64) -> Option<Plan> {
+/// video, never under the floor.
+pub fn shrink(plan: &Plan, produced: u64, seconds: f64) -> Plan {
     let ratio = LIMIT_BYTES as f64 * RETRY_FILL / produced.max(1) as f64;
-    let video_kbps = (f64::from(plan.video_kbps) * ratio.min(0.97)) as u32;
-    if video_kbps < MIN_VIDEO_KBPS {
-        return None;
-    }
-    Some(Plan {
+    let video_kbps = ((f64::from(plan.video_kbps) * ratio.min(0.97)) as u32).max(MIN_VIDEO_KBPS);
+    Plan {
         video_kbps,
         expected_bytes: expected_bytes(video_kbps + plan.audio_kbps, seconds),
         ..*plan
-    })
+    }
 }
 
 /// How much quality goes, from 0 to 1: the part of the bitrate (and so of the size) the
@@ -250,11 +252,14 @@ mod tests {
     }
 
     #[test]
-    fn too_long_says_how_long_would_fit() {
-        match verdict(&clip(2000.0, 3600.0)) {
-            Verdict::TooLong { max_seconds } => assert!((600..700).contains(&max_seconds)),
-            other => panic!("expected too long, got {other:?}"),
-        }
+    fn too_long_gets_the_strongest_squeeze() {
+        let plan = squeeze(&clip(2000.0, 3600.0));
+        assert!(is_strongest(&plan));
+        assert_eq!((plan.width, plan.height, plan.fps), (640, 360, 30));
+        assert_eq!((plan.video_kbps, plan.audio_kbps), (MIN_VIDEO_KBPS, 96));
+        assert!(plan.expected_bytes > LIMIT_BYTES);
+        assert!((600..700).contains(&longest_that_fits(&plan)));
+        assert!(!is_strongest(&squeeze(&clip(300.0, 60.0))));
     }
 
     #[test]
@@ -269,10 +274,11 @@ mod tests {
     fn shrinking_aims_back_under_the_limit() {
         let source = clip(300.0, 60.0);
         let plan = squeeze(&source);
-        let smaller = shrink(&plan, 21_500_000, source.seconds).expect("still above the floor");
+        let smaller = shrink(&plan, 21_500_000, source.seconds);
         assert!(smaller.video_kbps < plan.video_kbps);
         assert_eq!((smaller.width, smaller.fps), (plan.width, plan.fps));
-        assert!(shrink(&squeeze(&clip(300.0, 590.0)), 60_000_000, 590.0).is_none());
+        let floored = shrink(&squeeze(&clip(300.0, 590.0)), 60_000_000, 590.0);
+        assert!(is_strongest(&floored));
     }
 
     #[test]
