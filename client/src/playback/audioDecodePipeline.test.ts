@@ -265,6 +265,29 @@ describe("audio decode pipeline", () => {
     void pipeline;
   });
 
+  it("carries the clock through a phone's longer audio callbacks instead of stalling", () => {
+    const clock = createMediaClock();
+    const pipeline = startAudioDecodePipeline({ sampleRate: 48_000, channels: 2 }, clock);
+    feed(pipeline, [{ tsUs: T0_US, at: 1 }]);
+    let perfNow = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => perfNow);
+    const callback = 2048 / 48_000; // ~43 ms, as an iPhone renders
+    ctxTime = played[0]!.start + 0.1;
+    clock.currentTimestampUs();
+    perfNow += callback * 1000;
+    ctxTime += callback;
+    const atCallback = clock.currentTimestampUs()!;
+
+    perfNow += 35; // still inside the same callback
+    const later = clock.currentTimestampUs()!;
+    perfNow += 500; // and a stalled context still stops after one callback
+    const muchLater = clock.currentTimestampUs()!;
+
+    expect(later - atCallback).toBeCloseTo(35_000, -2);
+    expect(muchLater - atCallback).toBeLessThanOrEqual(callback * 1_000_000 + 1);
+    void pipeline;
+  });
+
   it("never runs the video clock backwards when the next audio callback lands", () => {
     const clock = createMediaClock();
     const pipeline = startAudioDecodePipeline({ sampleRate: 48_000, channels: 2 }, clock);

@@ -60,8 +60,15 @@ const RATE_GAIN = 0.02;
 const MAX_RATE_DEVIATION = 0.002;
 /** Scheduled packets are remembered this long after they end, for the video clock. */
 const HISTORY_SECONDS = 1;
-/** The video clock is carried past currentTime by at most one audio callback. */
-const MAX_CLOCK_CARRY_SECONDS = 0.02;
+/**
+ * The video clock is carried past currentTime by at most one audio callback, whose length
+ * is measured (see audibleContextTime): ~10 ms on Windows, but iPhones step 21-43 ms and
+ * a fixed 20 ms cap froze the picture at the end of every one of those, a stutter many
+ * times a second. Until a step has been seen, the Windows value; never more than the
+ * longest a real callback runs, so a stalled context still can't run away.
+ */
+const MIN_CLOCK_CARRY_SECONDS = 0.02;
+const MAX_CLOCK_CARRY_SECONDS = 0.1;
 /** The level shown in the stats is the loudest sample over this long. */
 const PEAK_WINDOW_SECONDS = 1;
 
@@ -248,6 +255,8 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
   let lastTick = { contextTime: -1, perfMs: 0 };
   /** The last value handed out, so the clock never steps backwards by a carry. */
   let lastAudible = -Infinity;
+  /** How far currentTime moved at its last step: one audio callback on this device. */
+  let carrySeconds = MIN_CLOCK_CARRY_SECONDS;
 
   /**
    * Context time the speakers are emitting right now. currentTime only moves once per
@@ -263,13 +272,20 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
   function audibleContextTime(): number {
     const now = audioContext.currentTime;
     const perfMs = performance.now();
-    if (now !== lastTick.contextTime) lastTick = { contextTime: now, perfMs };
-    const sinceTick = Math.min(MAX_CLOCK_CARRY_SECONDS, (perfMs - lastTick.perfMs) / 1000);
+    if (now !== lastTick.contextTime) {
+      const step = now - lastTick.contextTime;
+      // A first tick, a jump back or a long stall says nothing about the callback size.
+      if (lastTick.contextTime >= 0 && step > 0 && step <= MAX_CLOCK_CARRY_SECONDS) {
+        carrySeconds = Math.max(MIN_CLOCK_CARRY_SECONDS, step);
+      }
+      lastTick = { contextTime: now, perfMs };
+    }
+    const sinceTick = Math.min(carrySeconds, (perfMs - lastTick.perfMs) / 1000);
     const audible = now + sinceTick - (audioContext.outputLatency || 0);
     // Carrying forward can overshoot the next callback by a few ms; stepping back then
     // would make video re-show or skip a frame. Only a real jump (a changed output
     // latency, a device switch) may move it back.
-    if (audible < lastAudible && lastAudible - audible < MAX_CLOCK_CARRY_SECONDS) return lastAudible;
+    if (audible < lastAudible && lastAudible - audible < carrySeconds) return lastAudible;
     lastAudible = audible;
     return audible;
   }
