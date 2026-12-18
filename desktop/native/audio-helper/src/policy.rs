@@ -90,6 +90,17 @@ pub fn capture_roots(candidates: &[(u32, Vec<u32>)]) -> Vec<u32> {
         .collect()
 }
 
+/// The captures to run: the topmost of `eligible` (the candidates minus the dropped
+/// roots), plus each root dropped for staying silent that still has a session of its
+/// own. Its tree capture didn't carry the apps under it, which are now captured on their
+/// own, but its own sound still has to be heard: League's game runs under the Riot
+/// Client, and the Riot Client is what plays the game's voice chat.
+pub fn captures_to_run(eligible: &[(u32, Vec<u32>)], silent_dropped: &[u32]) -> Vec<u32> {
+    let roots = capture_roots(eligible);
+    let launchers = silent_dropped.iter().copied().filter(|pid| !roots.contains(pid));
+    roots.iter().copied().chain(launchers).collect()
+}
+
 /// How a capture root is doing, for deciding whether it really carries its tree.
 pub struct RootHealth {
     pub pid: u32,
@@ -310,5 +321,22 @@ mod tests {
         let without_dropped: Vec<(u32, Vec<u32>)> = candidates.into_iter().filter(|(pid, _)| *pid != 10).collect();
 
         assert_eq!(capture_roots(&without_dropped), vec![11]);
+    }
+
+    #[test]
+    fn a_silent_launcher_keeps_being_captured_for_its_own_sound() {
+        // Riot Client (10) plays the voice chat itself; League (11) runs under it. Its
+        // capture didn't carry League, so League is captured on its own -- and the Riot
+        // Client still is too, or the voice chat would be lost.
+        let candidates = vec![(11, vec![10, 1])];
+
+        assert_eq!(captures_to_run(&candidates, &[10]), vec![11, 10]);
+    }
+
+    #[test]
+    fn the_launcher_is_never_captured_twice() {
+        let candidates = vec![(10, vec![1])];
+
+        assert_eq!(captures_to_run(&candidates, &[10]), vec![10]);
     }
 }

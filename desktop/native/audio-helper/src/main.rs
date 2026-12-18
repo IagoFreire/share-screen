@@ -35,7 +35,7 @@ use wasapi::{
 
 use drift::DriftResampler;
 use policy::{
-    ExclusionPolicy, ProcessInfo, RootHealth, capture_roots, clamp_all, is_disabled, json_escape, mix_into,
+    ExclusionPolicy, ProcessInfo, RootHealth, captures_to_run, clamp_all, is_disabled, json_escape, mix_into,
     parse_disable_command, roots_to_demote,
 };
 
@@ -331,7 +331,7 @@ fn report_status(
         }
         let state = if is_off {
             "disabled"
-        } else if let Some(reason) = health.dropped.get(&pid) {
+        } else if let Some(reason) = health.dropped.get(&pid).filter(|_| !roots.contains(&pid)) {
             *reason
         } else if !roots.contains(&pid) {
             "covered"
@@ -428,7 +428,10 @@ fn rescan(
     }
     let eligible: Vec<(u32, Vec<u32>)> =
         candidates.iter().filter(|(pid, _)| !health.dropped.contains_key(pid)).cloned().collect();
-    let roots = capture_roots(&eligible);
+    // Still playing something itself: kept for that (see captures_to_run).
+    let silent_dropped: Vec<u32> =
+        candidates.iter().map(|(pid, _)| *pid).filter(|pid| health.dropped.get(pid) == Some(&"silent")).collect();
+    let roots = captures_to_run(&eligible, &silent_dropped);
 
     sources.retain(|pid, source| {
         let keep = roots.contains(pid) && !source.stopped.load(Ordering::Relaxed);
