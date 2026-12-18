@@ -149,8 +149,19 @@ impl VideoPipeline {
     }
 
     /// The newest decoded picture, if one arrived since the last call.
-    pub fn take_picture(&self) -> Option<Picture> {
-        self.shared.picture.lock().ok()?.take()
+    /// The newest picture, for a window drawing on its own (picture-in-picture).
+    pub fn source(&self) -> PictureSource {
+        PictureSource(Arc::clone(&self.shared))
+    }
+}
+
+/// Where a decoded picture waits, readable from any thread.
+#[derive(Clone)]
+pub struct PictureSource(Arc<Shared>);
+
+impl PictureSource {
+    pub fn take(&self) -> Option<Picture> {
+        self.0.picture.lock().ok()?.take()
     }
 }
 

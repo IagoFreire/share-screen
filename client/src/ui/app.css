@@ -373,6 +373,96 @@ body.viewer .status {
   object-fit: contain;
 }
 
+/* Several lives at once (extraLives.ts): the main live shrinks into the grid's first
+   cell, set by App.ts's layoutGrid as --main-*, and each extra live is a tile of its
+   own with its name, its mute and an X. */
+.player.has-extras #viewer-canvas,
+.player.has-extras .idle-screen,
+.player.has-extras .player-loading {
+  position: absolute;
+  left: var(--main-x);
+  top: var(--main-y);
+  width: var(--main-w);
+  height: var(--main-h);
+  inset: var(--main-y) auto auto var(--main-x);
+  box-sizing: border-box;
+}
+
+.player.has-extras #viewer-canvas {
+  border-radius: 8px;
+  background: #000;
+}
+
+.extra-live {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #000;
+}
+
+.extra-live-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.extra-live-message {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #b5bac1;
+  font-size: 0.85rem;
+}
+
+.extra-live-message[hidden] {
+  display: none;
+}
+
+.extra-live-tag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 110px);
+  padding: 3px 9px;
+  border-radius: 999px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.extra-live-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.extra-live:hover .extra-live-actions,
+.extra-live-actions:focus-within {
+  opacity: 1;
+}
+
+.extra-live-close {
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.extra-live-close:hover {
+  background: #da373c;
+  color: #fff;
+}
+
 /* Invisible hover target along the bottom of the player. Hovering anywhere in this
    strip reveals the control bar (standard video-player behavior), and it stays
    revealed while the pointer is over the controls themselves since they live inside
@@ -747,8 +837,50 @@ body.viewer .status {
   transition: background 0.15s ease;
 }
 
-.broadcast-row + .broadcast-row {
+.broadcast-row + .broadcast-row,
+.broadcast-entry + .broadcast-row,
+.broadcast-row + .broadcast-entry,
+.broadcast-entry + .broadcast-entry {
   margin-top: 2px;
+}
+
+/* A row that can also open next to the current live: "+" shows over its right end
+   while hovered, in place of the viewer count. */
+.broadcast-entry {
+  position: relative;
+}
+
+.broadcast-add {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin-top: -13px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: #404249;
+  color: #dbdee1;
+  font: 600 1.1rem/1 inherit;
+  cursor: pointer;
+}
+
+.broadcast-entry:hover .broadcast-add,
+.broadcast-add:focus-visible {
+  display: inline-flex;
+}
+
+.broadcast-entry:hover .broadcast-meta {
+  visibility: hidden;
+}
+
+.broadcast-add:hover {
+  background: var(--accent);
+  color: #fff;
 }
 
 .broadcast-row:hover {

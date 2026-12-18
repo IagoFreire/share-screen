@@ -35,6 +35,10 @@ pub struct ShellModel<'a> {
     pub transmit: Option<&'a LivePlace>,
     /// The broadcast on screen: (room, slot).
     pub watching: Option<(&'a str, u8)>,
+    /// The extra lives open next to it, in the grid.
+    pub also_watching: &'a [(&'a str, u8)],
+    /// Another live fits on screen ("+" shows on the sidebar's lives).
+    pub can_add_live: bool,
     /// Who is on screen, for the header ("assistindo …").
     pub watched_name: Option<&'a str>,
     /// You are live: the button ends it.
@@ -50,6 +54,11 @@ pub struct ShellModel<'a> {
 pub enum ShellAction {
     SelectServer(Option<String>),
     Pick {
+        room_id: String,
+        slot: u8,
+    },
+    /// "+": open it next to what is on screen.
+    AddLive {
         room_id: String,
         slot: u8,
     },
@@ -351,7 +360,8 @@ fn channel_entry(ui: &mut Ui, channel: &Channel, model: &ShellModel<'_>) -> Opti
     for presenter in &channel.presenters {
         ui.add_space(2.0);
         let is_self = presenter.user_id.as_deref() == Some(model.user.id.as_str());
-        let is_watching = model.watching == Some((channel.channel_id.as_str(), presenter.slot));
+        let here = (channel.channel_id.as_str(), presenter.slot);
+        let is_watching = model.watching == Some(here) || model.also_watching.contains(&here);
         let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
         let tip = if is_self {
             "Ver sua live (enquanto estiver aberta, ela usa sua internet)".to_owned()
@@ -384,6 +394,24 @@ fn channel_entry(ui: &mut Ui, channel: &Channel, model: &ShellModel<'_>) -> Opti
         } else {
             presenter.name.clone()
         };
+        let mut name_right = rect.right() - 8.0 - badge - 8.0;
+        let over_row = ui
+            .input(|input| input.pointer.hover_pos())
+            .is_some_and(|pos| rect.contains(pos));
+        if over_row && !is_watching && model.can_add_live {
+            let plus =
+                Rect::from_center_size(pos2(name_right - 12.0, rect.center().y), vec2(24.0, 24.0));
+            name_right = plus.left() - 4.0;
+            let id = ui
+                .scope_id()
+                .with(("add-live", &channel.channel_id, presenter.slot));
+            if add_live_button(ui, plus, id) {
+                action = Some(ShellAction::AddLive {
+                    room_id: channel.channel_id.clone(),
+                    slot: presenter.slot,
+                });
+            }
+        }
         paint_text(
             ui,
             pos2(avatar.right() + 8.0, rect.center().y),
@@ -391,9 +419,9 @@ fn channel_entry(ui: &mut Ui, channel: &Channel, model: &ShellModel<'_>) -> Opti
             &name,
             theme::font(14.0, Weight::Regular),
             text,
-            rect.right() - 8.0 - badge - 8.0 - avatar.right() - 8.0,
+            name_right - avatar.right() - 8.0,
         );
-        if response.clicked() {
+        if response.clicked() && action.is_none() {
             action = Some(ShellAction::Pick {
                 room_id: channel.channel_id.clone(),
                 slot: presenter.slot,
@@ -401,6 +429,32 @@ fn channel_entry(ui: &mut Ui, channel: &Channel, model: &ShellModel<'_>) -> Opti
         }
     }
     action
+}
+
+/// "+" on a live in the sidebar: watch it too, next to what is on screen.
+fn add_live_button(ui: &mut Ui, rect: Rect, id: egui::Id) -> bool {
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_text("Assistir junto (abre ao lado da live atual)")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let fill = if response.hovered() {
+        theme::BG_ACTIVE
+    } else {
+        theme::BG_HOVER
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    let color = if response.hovered() {
+        theme::TEXT
+    } else {
+        theme::TEXT_MUTED
+    };
+    paint_icon(
+        ui,
+        Icon::Plus,
+        Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
+        color,
+    );
+    response.clicked()
 }
 
 fn voice_label(voice: &VoiceState) -> String {

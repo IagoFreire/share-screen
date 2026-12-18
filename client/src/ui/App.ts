@@ -42,6 +42,8 @@ import { createGainControl } from "./gainControl.js";
 import { createViewersMenu } from "./viewersMenu.js";
 import { openLoginCodePanel } from "./loginCodePanel.js";
 import { createLoadingOverlay } from "./loadingOverlay.js";
+import { createExtraLives } from "./extraLives.js";
+import { MAX_LIVES, gridCells } from "./liveGrid.js";
 
 /** Where the desktop app (Janja) is downloaded from. */
 const DESKTOP_APP_DOWNLOAD_URL = "https://github.com/IagoFreire/share-screen/releases";
@@ -154,12 +156,73 @@ export function mountApp(options: MountAppOptions): void {
   // the socket it refers to are declared below.
   const broadcastsPanel = createBroadcastsPanel({
     panel: root.querySelector<HTMLDivElement>("#broadcasts-panel")!,
-    context: () => ({ roomId, selectedSlot, isAdmin, userId }),
+    context: () => ({
+      roomId,
+      selectedSlot,
+      isAdmin,
+      userId,
+      extras: extraLives.list(),
+      canAdd: 1 + extraLives.list().length < MAX_LIVES,
+    }),
     requestList: () => wsClient.sendControl({ kind: "request-active-broadcasts" }),
-    onPick: (broadcast) => void openBroadcast(broadcast),
+    onPick: (broadcast) => {
+      // Already on screen next to the main live.
+      if (extraLives.has(broadcast.roomId, broadcast.slot)) return;
+      void openBroadcast(broadcast);
+    },
+    onAdd: (broadcast) => addLive(broadcast),
     onOpenChange: () => render(),
   });
   broadcastsButton.addEventListener("click", () => broadcastsPanel.toggle());
+
+  // Lives watched next to the main one, each in a tile of the grid (see extraLives.ts).
+  const extraLives = createExtraLives({
+    host: player,
+    wsUrl,
+    userId,
+    onChange: () => layoutGrid(),
+  });
+  new ResizeObserver(() => layoutGrid()).observe(player);
+
+  /** "+": the live opens next to the main one; with nothing on screen it simply plays. */
+  function addLive(broadcast: ActiveBroadcast): void {
+    if (!hasPresenter() || isPausedHere) {
+      void openBroadcast(broadcast);
+      return;
+    }
+    if (broadcast.roomId === roomId && broadcast.slot === selectedSlot) return;
+    if (1 + extraLives.list().length >= MAX_LIVES) return;
+    extraLives.open(broadcast);
+  }
+
+  /**
+   * With extra lives open, the main live takes the grid's first cell (its canvas, idle
+   * screen and loading spinner follow --main-*) and each extra one the next; the control
+   * bar stays along the bottom, for the main live.
+   */
+  function layoutGrid(): void {
+    const extras = extraLives.list();
+    player.classList.toggle("has-extras", extras.length > 0);
+    if (extras.length === 0) return;
+    const cells = gridCells(player.clientWidth, player.clientHeight, 1 + extras.length);
+    const [main, ...rest] = cells;
+    if (main) {
+      player.style.setProperty("--main-x", `${main.x}px`);
+      player.style.setProperty("--main-y", `${main.y}px`);
+      player.style.setProperty("--main-w", `${main.width}px`);
+      player.style.setProperty("--main-h", `${main.height}px`);
+    }
+    extras.forEach((extra, index) => {
+      const cell = rest[index];
+      if (!cell) return;
+      Object.assign(extra.element.style, {
+        left: `${cell.x}px`,
+        top: `${cell.y}px`,
+        width: `${cell.width}px`,
+        height: `${cell.height}px`,
+      });
+    });
+  }
 
   // Shared between the two decode pipelines so video plays against audio's clock rather
   // than its own -- see playback/mediaClock.ts. Outlives both, since they're torn down

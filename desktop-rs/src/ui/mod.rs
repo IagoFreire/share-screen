@@ -4,8 +4,10 @@
 mod chrome;
 mod dialog;
 mod going_live;
+mod lives;
 mod login;
 mod pair_dialog;
+mod pip;
 mod player_menus;
 mod shell;
 mod stage;
@@ -47,8 +49,10 @@ use crate::update::Updater;
 use crate::voice::session::{self as voice_rooms_session, Outcome, VoiceSession};
 use crate::vote_memory::VoteMemory;
 use going_live::{Broadcasting, Connection, LiveEvent, Notice};
+use lives::{Lives, Names, Opening, Tile, TileAction};
 use login::{LoginAction, LoginForm};
 use pair_dialog::PairDialog;
+use pip::PipAction;
 use shell::{ShellAction, ShellModel};
 use stage::StageAction;
 use update_control::UpdateAction;
@@ -63,6 +67,11 @@ enum Event {
     /// From the room connection numbered `generation`; older ones are ignored.
     Room {
         generation: u64,
+        event: RoomEvent,
+    },
+    /// From the connection of extra live `id`, in the grid.
+    Extra {
+        id: u64,
         event: RoomEvent,
     },
     /// About going live attempt number `attempt`.
@@ -96,6 +105,8 @@ struct Session {
     player: Option<Player>,
     /// The room the player is in: the place's, or another an admin opened a live in.
     player_room: Option<String>,
+    /// Lives open next to the player's, and those in picture-in-picture.
+    lives: Lives,
     generation: u64,
     /// `None` until the relay says; the lobby is tried only while it could be `true`.
     is_admin: Option<bool>,
@@ -140,6 +151,7 @@ impl Session {
             room: None,
             player: None,
             player_room: None,
+            lives: Lives::default(),
             generation: 0,
             is_admin: None,
             broadcasts: Vec::new(),
@@ -289,6 +301,13 @@ impl JanjaApp {
                 }
                 Event::Voice(VoiceEvent::SessionInvalid) => self.log_out(),
                 Event::Room { generation, event } => self.room_event(generation, event),
+                Event::Extra { id, event } => {
+                    if event == RoomEvent::SessionInvalid {
+                        self.log_out();
+                    } else if let Some(session) = &mut self.session {
+                        session.lives.on_event(id, &event);
+                    }
+                }
                 Event::Live { attempt, event } => {
                     let notice = self
                         .session
@@ -458,6 +477,7 @@ impl JanjaApp {
                     user_id: session.login.user.id.clone(),
                     token: session.login.session.clone(),
                     hidden: self.hidden.flag(),
+                    polls_broadcasts: true,
                 },
                 RoomTarget {
                     room_id: place.room_id.clone(),
@@ -583,6 +603,7 @@ impl JanjaApp {
             }
             ShellAction::Logout => self.log_out(),
             ShellAction::Pick { room_id, slot } => self.pick(&room_id, slot),
+            ShellAction::AddLive { room_id, slot } => self.add_live(&room_id, slot),
             ShellAction::Leave => {
                 if let Some(player) = self.session.as_mut().and_then(|s| s.player.as_mut()) {
                     player.leave();
@@ -629,6 +650,10 @@ impl JanjaApp {
         else {
             return;
         };
+        // Already open next to the player's live.
+        if session.lives.contains(room_id, slot) {
+            return;
+        }
         let Some(player) = &mut session.player else {
             return;
         };
@@ -641,9 +666,101 @@ impl JanjaApp {
         }
     }
 
-    fn stage_action(&mut self, ctx: &egui::Context, action: StageAction) {
+    /// "+": the live opens next to the one on screen, on its own connection. With nothing
+    /// on screen it simply plays, as a click would.
+    fn add_live(&mut self, room_id: &str, slot: u8) {
+        let (Some(server), Some(session)) = (&self.server, &mut self.session) else {
+            return;
+        };
+        let main_watching = session.player.as_ref().and_then(|player| {
+            let current = player.watch.current()?.slot;
+            Some((session.player_room.as_deref()?, current))
+        });
+        if main_watching.is_none() {
+            self.pick(room_id, slot);
+            return;
+        }
+        let on_screen = 1 + session.lives.extras.len();
+        if main_watching == Some((room_id, slot))
+            || session.lives.contains(room_id, slot)
+            || on_screen >= lives::MAX_LIVES
+        {
+            return;
+        }
+        let Some(broadcast) = session
+            .broadcasts
+            .iter()
+            .find(|b| b.room_id == room_id && b.slot == slot)
+            .cloned()
+        else {
+            return;
+        };
+        let opening = Opening {
+            runtime: &self.runtime,
+            events: &self.events,
+            url: server.relay_socket_url(),
+            user_id: &session.login.user.id,
+            token: &session.login.session,
+            hidden: &self.hidden,
+            muted: &self.muted_apps,
+        };
+        session.lives.open(opening, &broadcast);
+    }
+
+    fn tile_action(&mut self, ctx: &egui::Context, action: TileAction) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
         match action {
-            StageAction::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen),
+            TileAction::BringBack(key) => session.lives.bring_back(key),
+            TileAction::Stage(_, StageAction::ToggleFullscreen) => {
+                self.set_fullscreen(ctx, !self.fullscreen);
+            }
+            TileAction::Stage(tile, StageAction::PopOut) => {
+                session.lives.pop_out(ctx, tile, session.player.as_ref());
+            }
+            TileAction::Stage(tile, StageAction::Close) => close_tile(session, tile),
+        }
+    }
+
+    /// The picture-in-picture windows, and what was pressed in them.
+    fn show_pips(&mut self, ctx: &egui::Context) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let names = Names {
+            broadcasts: &session.broadcasts,
+            main_room: session.player_room.as_deref(),
+        };
+        let pressed = session
+            .lives
+            .show_pips(ctx, session.player.as_mut(), &names);
+        for (tile, action) in pressed {
+            let key = session.lives.key_of(tile, session.player.as_ref());
+            match action {
+                PipAction::ToggleMute => {
+                    let player = match tile {
+                        Tile::Main => session.player.as_mut(),
+                        Tile::Extra(id) => session.lives.extra_mut(id),
+                    };
+                    if let Some(player) = player {
+                        player.toggle_mute();
+                    }
+                }
+                PipAction::Back => {
+                    if let Some(key) = key {
+                        session.lives.bring_back(key);
+                    }
+                    Self::bring_up(ctx);
+                    self.tucked = false;
+                }
+                PipAction::Close => {
+                    if let Some(key) = key {
+                        session.lives.bring_back(key);
+                    }
+                    close_tile(session, tile);
+                }
+            }
         }
     }
 
@@ -713,6 +830,8 @@ impl JanjaApp {
             .place
             .as_ref()
             .filter(|place| place.kind != PlaceKind::Lobby || session.is_admin == Some(true));
+        let also_watching = session.lives.watching();
+        let can_add_live = 1 + also_watching.len() < lives::MAX_LIVES;
         let model = ShellModel {
             servers: &servers,
             selected,
@@ -721,6 +840,8 @@ impl JanjaApp {
             place: shown_place,
             transmit: transmit.as_ref(),
             watching,
+            also_watching: &also_watching,
+            can_add_live,
             watched_name,
             is_live: session.broadcasting.is_live(),
             audience: session.broadcasting.audience(),
@@ -728,16 +849,23 @@ impl JanjaApp {
             broadcasts: &session.broadcasts,
         };
         let output = shell::show(ui, rect, &model);
+        drop(also_watching);
         let mut stage_action = None;
-        if let (Some(area), Some(player)) = (output.player, session.player.as_mut()) {
+        if let Some(area) = output.player {
+            let names = Names {
+                broadcasts: &session.broadcasts,
+                main_room: session.player_room.as_deref(),
+            };
             let mut stage_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
-            stage_action = stage::show(&mut stage_ui, area, player, false);
+            let main = session.player.as_mut();
+            stage_action =
+                lives::show_stage(&mut stage_ui, area, main, &mut session.lives, &names, false);
         }
         if let Some(action) = output.action {
             self.shell_action(action);
         }
         if let Some(action) = stage_action {
-            self.stage_action(ui.ctx(), action);
+            self.tile_action(ui.ctx(), action);
         }
         self.show_broadcasting(ui.ctx(), rect);
     }
@@ -885,12 +1013,20 @@ impl JanjaApp {
     fn show_fullscreen(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let ctx = ui.ctx().clone();
         let leave = ctx.input(|input| input.key_pressed(egui::Key::Escape));
-        let action = match self.session.as_mut().and_then(|s| s.player.as_mut()) {
-            Some(player) => stage::show(ui, rect, player, true),
-            None => Some(StageAction::ToggleFullscreen),
+        let exit = TileAction::Stage(Tile::Main, StageAction::ToggleFullscreen);
+        let action = match &mut self.session {
+            Some(session) if session.player.is_some() || !session.lives.extras.is_empty() => {
+                let names = Names {
+                    broadcasts: &session.broadcasts,
+                    main_room: session.player_room.as_deref(),
+                };
+                let main = session.player.as_mut();
+                lives::show_stage(ui, rect, main, &mut session.lives, &names, true)
+            }
+            _ => Some(TileAction::Stage(Tile::Main, StageAction::ToggleFullscreen)),
         };
-        if let Some(action) = action.or(leave.then_some(StageAction::ToggleFullscreen)) {
-            self.stage_action(&ctx, action);
+        if let Some(action) = action.or(leave.then_some(exit)) {
+            self.tile_action(&ctx, action);
         }
     }
 }
@@ -899,6 +1035,7 @@ impl eframe::App for JanjaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         let ctx = ui.ctx().clone();
+        self.show_pips(&ctx);
         self.follow_desktop(&ctx);
         self.notice_focus(&ctx);
 
@@ -940,6 +1077,18 @@ impl eframe::App for JanjaApp {
             self.install_update(&ctx);
         }
         chrome::resize_edges(ui, window);
+    }
+}
+
+/// "Fechar esta live": an extra one leaves the grid; the main one stops playing.
+fn close_tile(session: &mut Session, tile: Tile) {
+    match tile {
+        Tile::Main => {
+            if let Some(player) = &mut session.player {
+                player.leave();
+            }
+        }
+        Tile::Extra(id) => session.lives.close(id),
     }
 }
 

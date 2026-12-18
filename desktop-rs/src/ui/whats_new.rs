@@ -243,7 +243,12 @@ mod tests {
         // Skipping versions shows what each brought, oldest first, under the newest title.
         let skipped = should_show(Some(NOTES[2].version), false).expect("notes");
         assert_eq!(skipped.title, NOTES[0].title);
-        let both: Vec<&str> = NOTES[1].items.iter().chain(NOTES[0].items).copied().collect();
+        let both: Vec<&str> = NOTES[1]
+            .items
+            .iter()
+            .chain(NOTES[0].items)
+            .copied()
+            .collect();
         assert_eq!(skipped.items, both);
     }
 

@@ -1,7 +1,11 @@
 //! Draws the live's picture on the graphics card: the decoder's NV12 planes go up as two
 //! textures (a quarter of the bytes RGBA would take) and `video.wgsl` turns them into
 //! colour while egui paints, so the processor never touches a pixel.
+//!
+//! Each live on screen (a tile of the grid, a picture-in-picture window) keeps its own
+//! planes under its player's key; every window of the app shares the one renderer.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{Painter, Rect};
@@ -15,7 +19,7 @@ struct VideoRenderer {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    planes: Option<Planes>,
+    planes: HashMap<u64, Planes>,
 }
 
 struct Planes {
@@ -35,15 +39,17 @@ pub fn install(render_state: &RenderState) {
         .insert(renderer);
 }
 
-/// Paints the newest picture into `rect`, uploading `upload`'s planes first when given.
-pub fn paint(painter: &Painter, rect: Rect, upload: Option<Arc<Picture>>) {
+/// Paints player `key`'s newest picture into `rect`, uploading `upload`'s planes first
+/// when given.
+pub fn paint(painter: &Painter, rect: Rect, key: u64, upload: Option<Arc<Picture>>) {
     painter.add(egui_wgpu::Callback::new_paint_callback(
         rect,
-        VideoCallback { upload },
+        VideoCallback { key, upload },
     ));
 }
 
 struct VideoCallback {
+    key: u64,
     upload: Option<Arc<Picture>>,
 }
 
@@ -56,10 +62,14 @@ impl CallbackTrait for VideoCallback {
         _encoder: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        if let (Some(picture), Some(renderer)) =
-            (&self.upload, resources.get_mut::<VideoRenderer>())
-        {
-            renderer.upload(device, queue, picture);
+        let Some(renderer) = resources.get_mut::<VideoRenderer>() else {
+            return Vec::new();
+        };
+        for key in crate::player::take_forgotten() {
+            renderer.planes.remove(&key);
+        }
+        if let Some(picture) = &self.upload {
+            renderer.upload(device, queue, self.key, picture);
         }
         Vec::new()
     }
@@ -73,7 +83,7 @@ impl CallbackTrait for VideoCallback {
         let Some(renderer) = resources.get::<VideoRenderer>() else {
             return;
         };
-        let Some(planes) = &renderer.planes else {
+        let Some(planes) = renderer.planes.get(&self.key) else {
             return;
         };
         render_pass.set_pipeline(&renderer.pipeline);
@@ -161,20 +171,21 @@ impl VideoRenderer {
             pipeline,
             layout,
             sampler,
-            planes: None,
+            planes: HashMap::new(),
         }
     }
 
-    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, picture: &Picture) {
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, key: u64, picture: &Picture) {
         let size = (picture.width as u32, picture.height as u32);
         if self
             .planes
-            .as_ref()
+            .get(&key)
             .is_none_or(|planes| planes.size != size)
         {
-            self.planes = Some(self.create_planes(device, size));
+            let planes = self.create_planes(device, size);
+            self.planes.insert(key, planes);
         }
-        let Some(planes) = &self.planes else {
+        let Some(planes) = self.planes.get(&key) else {
             return;
         };
         let chroma_size = (size.0.div_ceil(2), size.1.div_ceil(2));

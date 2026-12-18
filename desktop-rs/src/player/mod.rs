@@ -13,6 +13,7 @@ mod receiver;
 mod video;
 pub mod watch;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,8 +30,21 @@ use extras::Extras;
 pub use extras::HiddenWatch;
 use muted::MutedApps;
 use receiver::{Media, Receiver};
-use video::{Chunk, Hooks, VideoFeeder, VideoPipeline};
+use video::{Chunk, Hooks, PictureSource, VideoFeeder, VideoPipeline};
 use watch::{IdleButton, Watch, request_keyframe};
+
+/// Every player gets its own key: its picture's textures are kept under it.
+static NEXT_KEY: AtomicU64 = AtomicU64::new(1);
+/// Players dropped since the textures were last tidied.
+static FORGOTTEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+/// The keys of players that are gone, whose textures can be freed.
+pub fn take_forgotten() -> Vec<u64> {
+    FORGOTTEN
+        .lock()
+        .map(|mut keys| std::mem::take(&mut *keys))
+        .unwrap_or_default()
+}
 
 /// "Atualizar" can't be pressed again for this long (`JUMP_TO_LIVE_COOLDOWN_MS`).
 const JUMP_TO_LIVE_COOLDOWN: Duration = Duration::from_millis(1500);
@@ -51,6 +65,81 @@ pub struct Shown {
     pub height: usize,
     /// Set when the picture is new: its planes, for the graphics card.
     pub upload: Option<Arc<h264::Picture>>,
+}
+
+/// A player's picture, for whichever window shows it: the main window's stage, or a
+/// picture-in-picture window that draws on its own thread while the app is minimized.
+pub struct Screen {
+    key: u64,
+    source: Mutex<Option<PictureSource>>,
+    /// The size of the picture on the graphics card, once one has gone up.
+    size: Mutex<Option<(usize, usize)>>,
+    /// The picture-in-picture window showing it, which a new picture wakes.
+    window: Mutex<Option<egui::ViewportId>>,
+}
+
+impl Screen {
+    fn new() -> Self {
+        Self {
+            key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+            source: Mutex::new(None),
+            size: Mutex::new(None),
+            window: Mutex::new(None),
+        }
+    }
+
+    /// Its textures' key (`ui/video_paint.rs`).
+    pub fn key(&self) -> u64 {
+        self.key
+    }
+
+    /// The picture to draw: its size, and its planes when a new one decoded since the last
+    /// call (they go to the graphics card once).
+    pub fn picture(&self) -> Option<Shown> {
+        let upload = self
+            .source
+            .lock()
+            .ok()
+            .and_then(|source| source.as_ref().and_then(PictureSource::take));
+        let mut size = self.size.lock().ok()?;
+        if let Some(picture) = &upload {
+            *size = Some((picture.width, picture.height));
+        }
+        let (width, height) = (*size)?;
+        Some(Shown {
+            width,
+            height,
+            upload: upload.map(Arc::new),
+        })
+    }
+
+    fn has_picture(&self) -> bool {
+        self.size.lock().is_ok_and(|size| size.is_some())
+    }
+
+    fn set_source(&self, source: Option<PictureSource>) {
+        if source.is_none()
+            && let Ok(mut size) = self.size.lock()
+        {
+            *size = None;
+        }
+        if let Ok(mut slot) = self.source.lock() {
+            *slot = source;
+        }
+    }
+
+    /// Which picture-in-picture window shows it, if any.
+    pub fn set_window(&self, window: Option<egui::ViewportId>) {
+        if let Ok(mut slot) = self.window.lock() {
+            *slot = window;
+        }
+    }
+
+    /// A new picture: the window showing it draws again.
+    fn repaint(&self, ctx: &egui::Context) {
+        let window = self.window.lock().ok().and_then(|window| *window);
+        ctx.request_repaint_of(window.unwrap_or(egui::ViewportId::ROOT));
+    }
 }
 
 /// Hands each media frame of the watched live to its decoder, on the network thread.
@@ -144,8 +233,7 @@ pub struct Player {
     video: Option<VideoPipeline>,
     audio: Option<AudioPipeline>,
     audio_channels: Option<u8>,
-    /// The size of the picture on the graphics card, once one has gone up.
-    picture_size: Option<(usize, usize)>,
+    screen: Arc<Screen>,
     volume: f32,
     volume_before_mute: f32,
     live_cooldown_until: Option<Instant>,
@@ -161,6 +249,32 @@ impl Player {
         hidden: HiddenWatch,
         muted: MutedApps,
     ) -> Self {
+        Self::with_watch(ctx, Watch::new(user_id), control, router, hidden, muted)
+    }
+
+    /// An extra live in the grid: only `slot` of the room it connects to, ever.
+    pub fn pinned(
+        ctx: &egui::Context,
+        user_id: &str,
+        slot: u8,
+        own: bool,
+        connection: (ControlSender, Arc<MediaRouter>),
+        settings: (HiddenWatch, MutedApps),
+    ) -> Self {
+        let (control, router) = connection;
+        let (hidden, muted) = settings;
+        let watch = Watch::pinned(user_id, slot, own);
+        Self::with_watch(ctx, watch, control, router, hidden, muted)
+    }
+
+    fn with_watch(
+        ctx: &egui::Context,
+        watch: Watch,
+        control: ControlSender,
+        router: Arc<MediaRouter>,
+        hidden: HiddenWatch,
+        muted: MutedApps,
+    ) -> Self {
         let clock = Arc::new(MediaClock::default());
         let control_for_router = control.clone();
         let clock_for_router = Arc::clone(&clock);
@@ -169,7 +283,7 @@ impl Player {
             route.clock = Some(clock_for_router);
         });
         Self {
-            watch: Watch::new(user_id),
+            watch,
             control,
             router,
             clock,
@@ -178,7 +292,7 @@ impl Player {
             video: None,
             audio: None,
             audio_channels: None,
-            picture_size: None,
+            screen: Arc::new(Screen::new()),
             volume: 1.0,
             volume_before_mute: 1.0,
             live_cooldown_until: None,
@@ -308,22 +422,22 @@ impl Player {
 
     /// A live is opening and its first picture hasn't arrived ("Carregando a live…").
     pub fn loading(&self) -> bool {
-        self.video.is_some() && self.picture_size.is_none() && self.watch.idle().is_none()
+        self.video.is_some() && !self.screen.has_picture() && self.watch.idle().is_none()
     }
 
     /// The picture to draw: its size, and its planes when a new one decoded since the last
     /// call (they go to the graphics card once, see `ui/video_paint.rs`).
     pub fn picture(&mut self) -> Option<Shown> {
-        let upload = self.video.as_ref().and_then(VideoPipeline::take_picture);
-        if let Some(picture) = &upload {
-            self.picture_size = Some((picture.width, picture.height));
-        }
-        let (width, height) = self.picture_size?;
-        Some(Shown {
-            width,
-            height,
-            upload: upload.map(Arc::new),
-        })
+        self.screen.picture()
+    }
+
+    /// Its picture, shareable with a picture-in-picture window.
+    pub fn screen(&self) -> Arc<Screen> {
+        Arc::clone(&self.screen)
+    }
+
+    pub fn key(&self) -> u64 {
+        self.screen.key()
     }
 
     /// Builds or tears down the decoders to match what is watched.
@@ -334,7 +448,7 @@ impl Player {
             self.video = None;
             self.audio = None;
             self.audio_channels = None;
-            self.picture_size = None;
+            self.screen.set_source(None);
             self.clock.reset();
             self.extras.live_changed();
             self.playing = slot;
@@ -364,21 +478,23 @@ impl Player {
         }
         if !wanted {
             self.video = None;
-            self.picture_size = None;
+            self.screen.set_source(None);
             self.router.update(|route| route.video = None);
             return;
         }
         let router = Arc::clone(&self.router);
         let control = self.control.clone();
         let ctx = self.ctx.clone();
+        let screen = Arc::clone(&self.screen);
         let pipeline = VideoPipeline::start(
             Arc::clone(&self.clock),
             Hooks {
                 keyframe_needed: Box::new(move || router.keyframe_needed()),
                 overloaded: Box::new(move || control.send(json!({"kind": "report-congestion"}))),
-                repaint: Box::new(move || ctx.request_repaint()),
+                repaint: Box::new(move || screen.repaint(&ctx)),
             },
         );
+        self.screen.set_source(Some(pipeline.source()));
         let feeder = pipeline.feeder();
         self.router.update(|route| route.video = feeder);
         self.video = Some(pipeline);
@@ -404,5 +520,9 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         self.router.update(|route| *route = Route::default());
+        self.screen.set_source(None);
+        if let Ok(mut keys) = FORGOTTEN.lock() {
+            keys.push(self.screen.key());
+        }
     }
 }

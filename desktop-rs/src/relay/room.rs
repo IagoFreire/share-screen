@@ -105,6 +105,9 @@ pub struct Endpoints {
     pub token: String,
     /// An admin's "assistir oculto", sent with every join so they are never counted.
     pub hidden: Arc<AtomicBool>,
+    /// Asks for the active broadcasts every few seconds; an extra live in the grid
+    /// doesn't need the list, the main player's connection keeps it.
+    pub polls_broadcasts: bool,
 }
 
 struct Session {
@@ -231,9 +234,10 @@ impl Session {
         let request = json!({"kind": "request-active-broadcasts"});
         let mut poll = tokio::time::interval(BROADCASTS_POLL);
         let mut joined = false;
+        let polls = self.endpoints.polls_broadcasts;
         loop {
             tokio::select! {
-                _ = poll.tick(), if joined => {
+                _ = poll.tick(), if joined && polls => {
                     if sink.send(control(&request)).await.is_err() {
                         return End::Dropped;
                     }
@@ -271,7 +275,7 @@ impl Session {
                     let stop = matches!(event, RoomEvent::Refused(_) | RoomEvent::SessionInvalid);
                     if matches!(event, RoomEvent::Joined { .. }) {
                         joined = true;
-                        if sink.send(control(&request)).await.is_err() {
+                        if polls && sink.send(control(&request)).await.is_err() {
                             return End::Dropped;
                         }
                     }

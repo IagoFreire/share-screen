@@ -43,6 +43,10 @@ export interface BroadcastsPanelContext {
   isAdmin: boolean;
   /** The local viewer's Discord id, or "" when unknown (marks their own broadcast). */
   userId: string;
+  /** Lives open next to the main one (the Activity's grid): marked as watched too. */
+  extras?: readonly { roomId: string; slot: number }[];
+  /** Another live fits on screen: rows offer "+". */
+  canAdd?: boolean;
 }
 
 export interface BroadcastsPanelOptions {
@@ -53,6 +57,8 @@ export interface BroadcastsPanelOptions {
   requestList: () => void;
   /** A row was picked. The panel has already closed itself. */
   onPick: (broadcast: ActiveBroadcast) => void;
+  /** "+" on a row: watch it too, next to the current one. Without it rows have no "+". */
+  onAdd?: (broadcast: ActiveBroadcast) => void;
   /** Open/closed changed, so the host can restyle the button that toggles it. */
   onOpenChange: () => void;
 }
@@ -68,7 +74,7 @@ export interface BroadcastsPanel {
 }
 
 export function createBroadcastsPanel(options: BroadcastsPanelOptions): BroadcastsPanel {
-  const { panel, context, requestList, onPick, onOpenChange } = options;
+  const { panel, context, requestList, onPick, onAdd, onOpenChange } = options;
   const titleText = panel.querySelector<HTMLSpanElement>(".broadcasts-title-text")!;
   const count = panel.querySelector<HTMLSpanElement>(".broadcasts-count")!;
   const list = panel.querySelector<HTMLDivElement>("#broadcasts-list")!;
@@ -111,12 +117,18 @@ export function createBroadcastsPanel(options: BroadcastsPanelOptions): Broadcas
 
     const ctx = context();
     list.replaceChildren(
-      ...broadcasts.map((broadcast) =>
-        renderRow(broadcast, ctx, () => {
+      ...broadcasts.map((broadcast) => {
+        const row = renderRow(broadcast, ctx, () => {
           close();
           onPick(broadcast);
-        }),
-      ),
+        });
+        const watched = row.classList.contains("is-current");
+        if (!onAdd || watched || !ctx.canAdd) return row;
+        return withAddButton(row, () => {
+          close();
+          onAdd(broadcast);
+        });
+      }),
     );
   }
 
@@ -173,9 +185,24 @@ function textSpan(className: string, text: string): HTMLSpanElement {
   return span;
 }
 
+/** A row with "+" beside it: the row still picks, the "+" adds. */
+function withAddButton(row: HTMLButtonElement, add: () => void): HTMLDivElement {
+  const entry = document.createElement("div");
+  entry.className = "broadcast-entry";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "broadcast-add";
+  button.title = "Assistir junto (abre ao lado da live atual)";
+  button.textContent = "+";
+  button.addEventListener("click", add);
+  entry.append(row, button);
+  return entry;
+}
+
 /** Avatar, who is live, where (server › channel), and how many are watching. */
 function renderRow(broadcast: ActiveBroadcast, ctx: BroadcastsPanelContext, pick: () => void): HTMLButtonElement {
-  const isCurrent = broadcast.roomId === ctx.roomId && broadcast.slot === ctx.selectedSlot;
+  const isExtra = (ctx.extras ?? []).some((extra) => extra.roomId === broadcast.roomId && extra.slot === broadcast.slot);
+  const isCurrent = isExtra || (broadcast.roomId === ctx.roomId && broadcast.slot === ctx.selectedSlot);
 
   // Names come from the bot token and are absent whenever it can't see that server,
   // so every part falls back to a short id -- a row must never render blank.

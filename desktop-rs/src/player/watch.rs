@@ -73,6 +73,10 @@ pub struct Watch {
     pub is_admin: bool,
     pub paused_here: bool,
     pub video_disabled: bool,
+    /// An extra live in the grid: it stays on its one live and never picks another.
+    pinned: bool,
+    /// That one live ended (or isn't there any more): its tile closes.
+    ended: bool,
 }
 
 fn select(slot: Option<u8>, preview: bool) -> Value {
@@ -93,6 +97,22 @@ impl Watch {
             user_id: user_id.to_owned(),
             ..Self::default()
         }
+    }
+
+    /// An extra live in the grid, on `slot` once its room is joined.
+    pub fn pinned(user_id: &str, slot: u8, own: bool) -> Self {
+        Self {
+            user_id: user_id.to_owned(),
+            pending: Some(slot),
+            own_picked: own,
+            pinned: true,
+            ..Self::default()
+        }
+    }
+
+    /// A pinned live that is over: nothing will show here again.
+    pub fn ended(&self) -> bool {
+        self.ended
     }
 
     pub fn current(&self) -> Option<&StreamInfo> {
@@ -148,7 +168,15 @@ impl Watch {
         self.viewer_count = viewer_count;
         self.streams = streams;
         self.selected = None;
-        let wanted = self.auto(hop.or(previous));
+        let wanted = if self.pinned {
+            let kept = hop
+                .or(previous)
+                .filter(|slot| self.streams.iter().any(|s| s.slot == *slot));
+            self.ended = kept.is_none();
+            kept
+        } else {
+            self.auto(hop.or(previous))
+        };
         let mut messages = Vec::new();
         if wanted.is_some() {
             self.selected = wanted;
@@ -164,6 +192,15 @@ impl Watch {
     pub fn streams_changed(&mut self, streams: Vec<StreamInfo>) -> Vec<Value> {
         let previous = self.selected;
         self.streams = streams;
+        if self.pinned {
+            // Never another live: the relay moved this connection to one, so it stops.
+            if self.selected.is_some() && !self.is_watching() {
+                self.selected = None;
+                self.ended = true;
+                return vec![select(None, false)];
+            }
+            return Vec::new();
+        }
         // The watched live ended: the relay already moved this connection elsewhere.
         if self.selected.is_some() && !self.is_watching() {
             self.selected = self.streams.first().map(|s| s.slot).or(self.selected);
@@ -411,6 +448,27 @@ mod tests {
         watch.hop(3, false);
         watch.joined(true, 0, vec![stream(1, "ana"), stream(3, "bia")]);
         assert_eq!(watch.selected, Some(3));
+    }
+
+    #[test]
+    fn a_pinned_live_stays_on_its_live_and_ends_with_it() {
+        let mut watch = Watch::pinned("me", 2, false);
+        let messages = watch.joined(false, 2, vec![stream(1, "ana"), stream(2, "bia")]);
+        assert_eq!(watch.selected, Some(2));
+        assert_eq!(kinds(&messages)[0], "select-stream:2");
+        assert!(watch.streams_changed(vec![stream(2, "bia")]).is_empty());
+        assert_eq!(watch.selected, Some(2));
+        let messages = watch.streams_changed(vec![stream(1, "ana")]);
+        assert_eq!(kinds(&messages), ["select-stream:null"]);
+        assert!(watch.ended());
+    }
+
+    #[test]
+    fn a_pinned_live_already_gone_ends_on_join() {
+        let mut watch = Watch::pinned("me", 4, false);
+        watch.joined(false, 1, vec![stream(1, "ana")]);
+        assert_eq!(watch.selected, None);
+        assert!(watch.ended());
     }
 
     #[test]

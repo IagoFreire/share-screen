@@ -49,12 +49,16 @@ fn menu_id() -> Id {
     Id::NULL.with("janja-player-menu")
 }
 
-pub fn open_menu(ctx: &egui::Context) -> Menu {
-    ctx.data(|data| data.get_temp(menu_id()).unwrap_or_default())
+/// The panel open on player `key`'s bar; with several lives on screen, one of them has
+/// it at most.
+pub fn open_menu(ctx: &egui::Context, key: u64) -> Menu {
+    ctx.data(|data| data.get_temp::<(u64, Menu)>(menu_id()))
+        .filter(|(owner, _)| *owner == key)
+        .map_or(Menu::None, |(_, menu)| menu)
 }
 
 fn set_menu(ctx: &egui::Context, player: &mut Player, menu: Menu) {
-    let before = open_menu(ctx);
+    let before = open_menu(ctx, player.key());
     if before == menu {
         return;
     }
@@ -64,11 +68,12 @@ fn set_menu(ctx: &egui::Context, player: &mut Player, menu: Menu) {
     if menu == Menu::Viewers {
         player.open_viewers();
     }
-    ctx.data_mut(|data| data.insert_temp(menu_id(), menu));
+    let key = player.key();
+    ctx.data_mut(|data| data.insert_temp(menu_id(), (key, menu)));
 }
 
 fn toggle(ctx: &egui::Context, player: &mut Player, menu: Menu) {
-    let next = if open_menu(ctx) == menu {
+    let next = if open_menu(ctx, player.key()) == menu {
         Menu::None
     } else {
         menu
@@ -91,7 +96,7 @@ pub struct Anchors {
 
 /// Right to left after "Atualizar": the quality picker, "Ganho", "Sons", "Apps".
 pub fn text_buttons(ui: &mut Ui, row: &mut Row<'_>, player: &mut Player, anchors: &mut Anchors) {
-    let open = open_menu(ui.ctx());
+    let open = open_menu(ui.ctx(), player.key());
     if let Some(layers) = player.quality_layers() {
         let label =
             admin::quality_button_label(layers, player.quality_choice(), player.current_layer());
@@ -228,7 +233,7 @@ pub fn viewers_button(
     player: &mut Player,
     anchors: &mut Anchors,
 ) {
-    let look = if open_menu(ui.ctx()) == Menu::Viewers {
+    let look = if open_menu(ui.ctx(), player.key()) == Menu::Viewers {
         ButtonLook::Active
     } else {
         ButtonLook::Plain
@@ -250,7 +255,7 @@ pub fn viewers_button(
 /// Draws the open panel over everything; a click elsewhere or Esc closes it.
 pub fn show_open_menu(ui: &mut Ui, player: &mut Player, anchors: &Anchors) {
     let ctx = ui.ctx().clone();
-    let menu = open_menu(&ctx);
+    let menu = open_menu(&ctx, player.key());
     let anchor = match menu {
         Menu::None => return,
         Menu::Alert => anchors.alert,

@@ -34,10 +34,31 @@ const SLIDER_WIDTH: f32 = 88.0;
 
 pub enum StageAction {
     ToggleFullscreen,
+    /// Into a small window of its own, always on top.
+    PopOut,
+    /// Stop watching this live (an extra one leaves the grid).
+    Close,
 }
 
-pub fn show(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> Option<StageAction> {
-    let radius = if fullscreen { 0 } else { 8 };
+/// How one live sits on the stage.
+#[derive(Clone, Copy)]
+pub struct TileLook<'a> {
+    pub fullscreen: bool,
+    /// One of several lives on screen: its presenter's name shows, and it can be closed.
+    pub in_grid: bool,
+    pub name: Option<&'a str>,
+    /// The keyboard shortcuts go to one live only.
+    pub shortcuts: bool,
+}
+
+pub fn show(
+    ui: &mut Ui,
+    rect: Rect,
+    player: &mut Player,
+    look: TileLook<'_>,
+) -> Option<StageAction> {
+    let fullscreen = look.fullscreen;
+    let radius = if fullscreen && !look.in_grid { 0 } else { 8 };
     if !fullscreen {
         let shadow = epaint::Shadow {
             offset: [0, 12],
@@ -55,10 +76,10 @@ pub fn show(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
         let size = vec2(picture.width as f32, picture.height as f32);
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         let shown = Rect::from_center_size(rect.center(), size * scale);
-        video_paint::paint(ui.painter(), shown, picture.upload);
+        video_paint::paint(ui.painter(), shown, player.key(), picture.upload);
     }
 
-    if player_menus::stats_shortcut(ui) {
+    if look.shortcuts && player_menus::stats_shortcut(ui) {
         player.toggle_stats();
     }
     if player.loading() {
@@ -73,7 +94,75 @@ pub fn show(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
         }
     }
     player_menus::stats_panel(ui, rect, player);
-    controls(ui, rect, player, fullscreen)
+    let mut action = controls(ui, rect, player, fullscreen);
+    if look.in_grid {
+        if let Some(name) = look.name {
+            name_tag(ui, rect, name);
+        }
+        if close_button(ui, rect) {
+            action = Some(StageAction::Close);
+        }
+    }
+    action
+}
+
+/// Who is live in this tile, in its top-left corner.
+fn name_tag(ui: &Ui, rect: Rect, name: &str) {
+    let font = theme::font(13.0, Weight::Semibold);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), font, PLAYER_TEXT);
+    let width = (galley.size().x + 16.0).min(rect.width() - 60.0);
+    if width <= 16.0 {
+        return;
+    }
+    let tag = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(width, 24.0));
+    ui.painter().rect_filled(tag, CornerRadius::same(6), TILE);
+    paint_text(
+        ui,
+        pos2(tag.left() + 8.0, tag.center().y),
+        Align2::LEFT_CENTER,
+        name,
+        theme::font(13.0, Weight::Semibold),
+        PLAYER_TEXT,
+        width - 16.0,
+    );
+}
+
+/// "Fechar esta live", top-right, while the pointer is over the tile.
+fn close_button(ui: &mut Ui, rect: Rect) -> bool {
+    let over = ui
+        .input(|input| input.pointer.hover_pos())
+        .is_some_and(|pos| rect.contains(pos));
+    if !over {
+        return false;
+    }
+    let button = Rect::from_min_size(
+        pos2(rect.right() - 10.0 - BUTTON.x, rect.top() + 10.0),
+        BUTTON,
+    );
+    icon_button(
+        ui,
+        button,
+        "close-live",
+        Icon::Close,
+        "Fechar esta live",
+        ButtonLook::Plain,
+    )
+}
+
+/// Where a live playing in picture-in-picture would be: it says so, and brings it back.
+pub fn popped_out(ui: &mut Ui, rect: Rect, fullscreen: bool) -> bool {
+    let idle = Idle {
+        title: "Tocando em picture-in-picture",
+        subtitle: "A live está numa janelinha à parte, sempre no topo.",
+        button: None,
+    };
+    let radius = if fullscreen { 0 } else { 8 };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(radius), Color32::BLACK);
+    idle_screen(ui, rect, radius, &idle);
+    idle_button(ui, rect, idle.subtitle, "Trazer de volta")
 }
 
 // --- "Carregando a live…" ---
@@ -254,7 +343,7 @@ fn controls(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
     let hovering = ui
         .input(|input| input.pointer.hover_pos())
         .is_some_and(|pos| zone.contains(pos))
-        || player_menus::open_menu(ui.ctx()) != Menu::None;
+        || player_menus::open_menu(ui.ctx(), player.key()) != Menu::None;
     let shown = ui
         .ctx()
         .animate_bool_with_time(ui.scope_id().with("controls"), hovering, 0.18);
@@ -285,6 +374,15 @@ fn controls(ui: &mut Ui, rect: Rect, player: &mut Player, fullscreen: bool) -> O
     };
     if row.button(ui, "fullscreen", icon, tip, ButtonLook::Plain) {
         action = Some(StageAction::ToggleFullscreen);
+    }
+    let look = if player.watch.is_watching() && !player.watch.video_disabled {
+        ButtonLook::Plain
+    } else {
+        ButtonLook::Disabled
+    };
+    let tip = "Picture-in-picture: janelinha sempre no topo";
+    if row.button(ui, "pip", Icon::PictureInPicture, tip, look) {
+        action = Some(StageAction::PopOut);
     }
     volume_group(ui, &mut row, player);
     let mut anchors = Anchors::default();
@@ -416,7 +514,14 @@ impl Row<'_> {
 }
 
 /// One `.icon-btn`. Returns whether it was clicked.
-fn icon_button(ui: &mut Ui, rect: Rect, id: &str, icon: Icon, tip: &str, look: ButtonLook) -> bool {
+pub(super) fn icon_button(
+    ui: &mut Ui,
+    rect: Rect,
+    id: &str,
+    icon: Icon,
+    tip: &str,
+    look: ButtonLook,
+) -> bool {
     let disabled = matches!(look, ButtonLook::Disabled | ButtonLook::BareDisabled);
     let bare = matches!(
         look,
