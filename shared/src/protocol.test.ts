@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildQualityPreset, planLayers, POTATO_PRESET } from "./constants.js";
-import { decodeFrame, encodeFrame, FrameType, isAlertSound } from "./protocol.js";
+import { decodeFrame, encodeFrame, FrameType, isAlertSound, isRemoteInputEvent } from "./protocol.js";
 
 describe("frame encoding", () => {
   it("encodeFrame/decodeFrame round-trips header and payload", () => {
@@ -80,5 +80,36 @@ describe("isAlertSound", () => {
   it("rejects anything else", () => {
     expect(isAlertSound("airhorn")).toBe(false);
     expect(isAlertSound(undefined)).toBe(false);
+  });
+});
+
+describe("isRemoteInputEvent", () => {
+  it("accepts one valid event of each kind", () => {
+    const valid = [
+      { t: "move", x: 0, y: 1 },
+      { t: "button", button: "left", down: true, x: 0.5, y: 0.5 },
+      { t: "button", button: "middle", down: false, x: 0.1, y: 0.9 },
+      { t: "wheel", dx: 0, dy: -3 },
+      { t: "key", key: "Enter", down: true },
+      { t: "text", text: "çã" },
+      { t: "modifiers", ctrl: true, shift: false, alt: false },
+    ];
+    for (const event of valid) expect(isRemoteInputEvent(event), JSON.stringify(event)).toBe(true);
+  });
+
+  it("refuses malformed or oversized events", () => {
+    const invalid: unknown[] = [
+      { t: "move", x: 1.01, y: 0 },
+      { t: "move", x: 0, y: -0.1 },
+      { t: "move", x: NaN, y: 0 },
+      { t: "teleport", x: 0, y: 0 },
+      { t: "key", key: "K".repeat(25), down: true },
+      { t: "text", text: "a".repeat(33) },
+      { t: "wheel", dx: 21, dy: 0 },
+      { t: "button", button: "x1", down: true, x: 0, y: 0 },
+      null,
+      "move",
+    ];
+    for (const event of invalid) expect(isRemoteInputEvent(event), JSON.stringify(event)).toBe(false);
   });
 });

@@ -194,6 +194,8 @@ export interface StreamInfo {
    * MAX_STREAM_GAIN); every viewer plays it at their own volume times this. Absent at 1.
    */
   gain?: number;
+  /** The presenter (the Janja desktop app) takes remote-control requests. */
+  remoteControl?: boolean;
 }
 
 /**
@@ -252,6 +254,71 @@ export interface DesktopLoginResponse {
   user: DesktopUser;
 }
 
+/**
+ * Remote control (see docs/superpowers/specs/2026-12-18-controle-remoto-design.md): a
+ * desktop presenter lets one viewer drive their mouse and keyboard over the shared area.
+ * Coordinates are 0..1 over the transmitted picture; the relay forwards these only from
+ * the connection the presenter allowed, and the presenter's app checks again.
+ */
+export type RemoteMouseButton = "left" | "right" | "middle";
+export type RemoteInputEvent =
+  | { t: "move"; x: number; y: number }
+  | { t: "button"; button: RemoteMouseButton; down: boolean; x: number; y: number }
+  | { t: "wheel"; dx: number; dy: number }
+  | { t: "key"; key: string; down: boolean }
+  | { t: "text"; text: string }
+  | { t: "modifiers"; ctrl: boolean; shift: boolean; alt: boolean };
+
+export type RemoteControlEndReason = "denied" | "busy" | "released" | "left" | "expired" | "unavailable";
+export type RemoteControlStateName = "pending" | "active" | "ended";
+
+export const MAX_REMOTE_TEXT = 32;
+export const MAX_REMOTE_KEY_NAME = 24;
+/** Wheel lines one event may scroll, either way. */
+export const MAX_REMOTE_WHEEL = 20;
+export const REMOTE_INPUT_PER_SECOND = 240;
+export const REMOTE_REQUEST_TIMEOUT_MS = 30_000;
+
+const REMOTE_BUTTONS: readonly string[] = ["left", "right", "middle"];
+
+function isUnit(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+function isWheel(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_REMOTE_WHEEL;
+}
+
+function isShortString(value: unknown, max: number): boolean {
+  return typeof value === "string" && value.length > 0 && value.length <= max;
+}
+
+export function isRemoteInputEvent(value: unknown): value is RemoteInputEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const event = value as Record<string, unknown>;
+  switch (event.t) {
+    case "move":
+      return isUnit(event.x) && isUnit(event.y);
+    case "button":
+      return (
+        REMOTE_BUTTONS.includes(event.button as string) &&
+        typeof event.down === "boolean" &&
+        isUnit(event.x) &&
+        isUnit(event.y)
+      );
+    case "wheel":
+      return isWheel(event.dx) && isWheel(event.dy);
+    case "key":
+      return isShortString(event.key, MAX_REMOTE_KEY_NAME) && typeof event.down === "boolean";
+    case "text":
+      return isShortString(event.text, MAX_REMOTE_TEXT);
+    case "modifiers":
+      return typeof event.ctrl === "boolean" && typeof event.shift === "boolean" && typeof event.alt === "boolean";
+    default:
+      return false;
+  }
+}
+
 export type ControlMessage =
   /**
    * `userId` lets the server verify that a stop request comes from the presenter.
@@ -303,6 +370,8 @@ export type ControlMessage =
       layers?: LayerInfo[];
       /** The presenter makes mixes without the apps viewers muted (AudioVariant). */
       audioVariants?: boolean;
+      /** This presenter can let a viewer control its PC (only the Janja desktop app). */
+      remoteControl?: boolean;
     }
   /** Server -> presenter tab: which slot was allocated. The tab must stamp this on every
    *  frame it sends; the relay overwrites it anyway, but matching avoids confusion. */
@@ -451,6 +520,25 @@ export type ControlMessage =
    * off, unlike pausing the whole connection.
    */
   | { kind: "set-video-enabled"; enabled: boolean }
+  /** Viewer -> server: ask to control the PC of the presenter on `slot`. */
+  | { kind: "request-remote-control"; slot: number }
+  /** Server -> presenter: someone asked; `name` resolved like the viewer list's. */
+  | { kind: "remote-control-requested"; userId: string; name: string | null }
+  /** Presenter -> server: Permitir / Recusar that request. */
+  | { kind: "answer-remote-control"; userId: string; allow: boolean }
+  /** Presenter ("Tomar de volta") or viewer ("Soltar controle", cancel) -> server. */
+  | { kind: "release-remote-control" }
+  /** Server -> the presenter and the requester. */
+  | {
+      kind: "remote-control-state";
+      slot: number;
+      state: RemoteControlStateName;
+      userId: string;
+      name?: string | null;
+      reason?: RemoteControlEndReason;
+    }
+  /** Viewer -> server -> presenter, forwarded only from the allowed connection. */
+  | { kind: "remote-input"; event: RemoteInputEvent }
   | { kind: "room-full" }
   /** `code` is set when the client should react, not just show the text. */
   | { kind: "error"; message: string; code?: "invalid-session" };
