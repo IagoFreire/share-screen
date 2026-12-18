@@ -29,6 +29,8 @@ pub struct Source {
     pub height: u32,
     pub fps: f64,
     pub has_audio: bool,
+    /// Degrees clockwise the player turns the picture (phones filming upright say 90).
+    pub rotation: u32,
 }
 
 /// How it gets encoded.
@@ -56,6 +58,11 @@ pub enum Verdict {
 }
 
 impl Source {
+    /// Width × height as the video is watched, turned.
+    pub fn shown_size(&self) -> (u32, u32) {
+        turned(self.width, self.height, self.rotation)
+    }
+
     /// The whole file's bitrate, sound included.
     pub fn kbps(&self) -> f64 {
         self.bytes as f64 * 8.0 / self.seconds.max(0.001) / 1000.0
@@ -132,6 +139,15 @@ pub fn quality_cut(source: &Source, plan: &Plan) -> f64 {
     (1.0 - plan.expected_bytes as f64 / source.bytes.max(1) as f64).clamp(0.0, 1.0)
 }
 
+/// A coded width × height as it is watched, after turning `rotation` degrees.
+pub fn turned(width: u32, height: u32, rotation: u32) -> (u32, u32) {
+    if rotation % 180 == 90 {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
 /// The tallest picture (its short side, so phone videos count too) a bitrate carries
 /// without blocks.
 fn short_side_cap(video_kbps: u32) -> u32 {
@@ -168,6 +184,7 @@ mod tests {
             height: 1080,
             fps: 60.0,
             has_audio: true,
+            rotation: 0,
         }
     }
 
@@ -256,6 +273,17 @@ mod tests {
         assert!(smaller.video_kbps < plan.video_kbps);
         assert_eq!((smaller.width, smaller.fps), (plan.width, plan.fps));
         assert!(shrink(&squeeze(&clip(300.0, 590.0)), 60_000_000, 590.0).is_none());
+    }
+
+    #[test]
+    fn an_upright_phone_video_is_watched_standing() {
+        let source = Source {
+            rotation: 90,
+            ..clip(50.0, 60.0)
+        };
+        assert_eq!(source.shown_size(), (1080, 1920));
+        assert_eq!(turned(1280, 720, 270), (720, 1280));
+        assert_eq!(turned(1280, 720, 180), (1280, 720));
     }
 
     #[test]

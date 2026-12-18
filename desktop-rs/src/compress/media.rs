@@ -11,7 +11,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
     MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
     MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE,
-    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_VIDEO_ROTATION, MF_PD_DURATION,
     MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_DISABLE_THROTTLING,
     MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ANY_STREAM, MF_SOURCE_READER_CONSTANTS,
     MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
@@ -98,6 +98,7 @@ pub fn probe(path: &Path) -> Result<Source> {
             .map(unpack)
             .filter(|(_, den)| *den > 0)
             .map_or(0.0, |(num, den)| f64::from(num) / f64::from(den));
+        let rotation = video.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0) % 360;
         let has_audio = reader
             .GetNativeMediaType(stream(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0)
             .is_ok();
@@ -112,6 +113,7 @@ pub fn probe(path: &Path) -> Result<Source> {
             height,
             fps,
             has_audio,
+            rotation,
         })
     }
 }
@@ -375,7 +377,15 @@ pub fn transcode(
     start()?;
     let reader = open_reader(input)?;
     select_streams(&reader, source.has_audio)?;
-    let plan = ask_for_pictures(&reader, plan)?;
+    // The reader turns phone videos upright itself, so the copy is written standing and
+    // needs no turn of its own.
+    let (width, height) = super::plan::turned(plan.width, plan.height, source.rotation);
+    let upright = Plan {
+        width,
+        height,
+        ..*plan
+    };
+    let plan = ask_for_pictures(&reader, &upright)?;
     let sound = if source.has_audio {
         Some(ask_for_sound(&reader)?)
     } else {

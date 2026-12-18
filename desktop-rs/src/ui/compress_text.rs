@@ -13,10 +13,10 @@ pub fn file_name(path: &Path) -> String {
 
 /// "1 min 32 s · 1920×1080 · 60 fps · com som".
 pub fn describe(source: &Source) -> String {
-    let mut parts = vec![
-        duration(source.seconds),
-        format!("{}×{}", source.width, source.height),
-    ];
+    let mut parts = vec![duration(source.seconds), {
+        let (width, height) = source.shown_size();
+        format!("{width}×{height}")
+    }];
     if source.fps > 0.0 {
         parts.push(format!("{} fps", source.fps.round() as u32));
     }

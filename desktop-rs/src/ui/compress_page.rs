@@ -360,13 +360,12 @@ fn cut_color(cut: f64) -> Color32 {
 fn changes(source: &Source, plan: &plan::Plan) -> String {
     let total = f64::from(plan.video_kbps + plan.audio_kbps);
     let bitrate = format!("{} → {} kbps", thousands(source.kbps()), thousands(total));
-    let size = if (plan.width, plan.height) == (source.width, source.height) {
-        format!("{}×{}", plan.width, plan.height)
+    let (from_w, from_h) = source.shown_size();
+    let (to_w, to_h) = plan::turned(plan.width, plan.height, source.rotation);
+    let size = if (to_w, to_h) == (from_w, from_h) {
+        format!("{to_w}×{to_h}")
     } else {
-        format!(
-            "{}×{} → {}×{}",
-            source.width, source.height, plan.width, plan.height
-        )
+        format!("{from_w}×{from_h} → {to_w}×{to_h}")
     };
     let source_fps = source.fps.round() as u32;
     let fps = if source_fps > plan.fps {
@@ -728,6 +727,7 @@ mod tests {
             height: 1080,
             fps: 60.0,
             has_audio: true,
+            rotation: 0,
         };
         let Verdict::Squeeze(plan) = plan::verdict(&source) else {
             panic!("100 MB must be squeezed");
@@ -749,6 +749,7 @@ mod tests {
             height: 720,
             fps: 30.0,
             has_audio: false,
+            rotation: 0,
         };
         let telling = tell(&source, Outcome::Fits);
         assert_eq!(telling.big, "0%");
