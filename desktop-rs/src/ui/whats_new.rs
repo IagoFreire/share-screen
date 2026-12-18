@@ -21,6 +21,14 @@ const CLOSE: &str = "Entendi";
 /// What each version brought, newest first.
 const NOTES: &[Notes] = &[
     Notes {
+        version: "1.0.4",
+        title: "Novidades da Janja 1.0.4",
+        intro: "O que mudou:",
+        items: &[
+            "Quem trocou a foto no Discord aparece com a inicial colorida, no lugar do aviso vermelho.",
+        ],
+    },
+    Notes {
         version: "1.0.3",
         title: "Novidades da Janja 1.0.3",
         intro: "O que mudou desde a 1.0:",
@@ -228,9 +236,15 @@ mod tests {
 
     #[test]
     fn an_update_shows_only_the_versions_not_seen_yet() {
-        let shown = should_show(Some("1.0.0"), false).expect("notes");
+        let shown = should_show(Some(NOTES[1].version), false).expect("notes");
         assert_eq!(shown.title, NOTES[0].title);
         assert_eq!(shown.items, NOTES[0].items);
+
+        // Skipping versions shows what each brought, oldest first, under the newest title.
+        let skipped = should_show(Some(NOTES[2].version), false).expect("notes");
+        assert_eq!(skipped.title, NOTES[0].title);
+        let both: Vec<&str> = NOTES[1].items.iter().chain(NOTES[0].items).copied().collect();
+        assert_eq!(skipped.items, both);
     }
 
     #[test]
