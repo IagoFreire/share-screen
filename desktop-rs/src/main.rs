@@ -5,6 +5,7 @@
 
 mod auth;
 mod broadcast;
+mod compress;
 mod desktop;
 mod lol;
 mod paths;

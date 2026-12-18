@@ -49,6 +49,8 @@ pub struct ShellModel<'a> {
     pub rooms: Option<&'a VoiceSession>,
     /// The lives the player can open, for the voice rooms' "AO VIVO" badges.
     pub broadcasts: &'a [ActiveBroadcast],
+    /// "Compactar vídeo" fills the main area instead of the stage.
+    pub compress_open: bool,
 }
 
 pub enum ShellAction {
@@ -68,12 +70,16 @@ pub enum ShellAction {
     /// "Sair da live".
     Leave,
     Voice(VoiceAction),
+    /// The rail's "Compactar vídeo".
+    OpenCompress,
 }
 
 pub struct ShellOutput {
     pub action: Option<ShellAction>,
     /// Where the player goes, when the stage shows it.
     pub player: Option<Rect>,
+    /// Where "Compactar vídeo" goes, when it is open.
+    pub page: Option<Rect>,
 }
 
 fn child(ui: &mut Ui, rect: Rect) -> Ui {
@@ -91,10 +97,16 @@ pub fn show(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> ShellOutput {
     let mut action = None;
     action = action.or(show_rail(&mut child(ui, rail), rail, model));
     action = action.or(show_sidebar(&mut child(ui, sidebar), sidebar, model));
-    let (leave, player) = show_main(&mut child(ui, main), main, model);
+    let (leave, area) = show_main(&mut child(ui, main), main, model);
+    let (player, page) = if model.compress_open {
+        (None, area)
+    } else {
+        (area, None)
+    };
     ShellOutput {
         action: action.or(leave),
         player,
+        page,
     }
 }
 
@@ -112,13 +124,75 @@ fn show_rail(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<ShellAct
                 if index > 0 {
                     ui.add_space(8.0);
                 }
-                if rail_item(ui, rect, server, model.selected == Some(index)) {
+                let selected = !model.compress_open && model.selected == Some(index);
+                if rail_item(ui, rect, server, selected) {
                     action = Some(ShellAction::SelectServer(server.guild_id.clone()));
                 }
+            }
+            rail_separator(ui, rect);
+            if rail_tool(ui, rect, model.compress_open) {
+                action = Some(ShellAction::OpenCompress);
             }
             ui.add_space(12.0);
         });
     action
+}
+
+/// Discord's short line between the servers and the buttons under them.
+fn rail_separator(ui: &mut Ui, rail: Rect) {
+    ui.add_space(8.0);
+    let (row, _) = ui.allocate_exact_size(vec2(rail.width(), 2.0), Sense::hover());
+    ui.painter().rect_filled(
+        Rect::from_center_size(row.center(), vec2(32.0, 2.0)),
+        CornerRadius::same(1),
+        theme::BG_ACTIVE,
+    );
+    ui.add_space(8.0);
+}
+
+/// The selection pill on the rail's left edge: half on hover, whole when selected.
+fn rail_pill(ui: &Ui, rail: Rect, face: Rect, selected: bool, hovered: bool) {
+    let pill = if selected {
+        40.0
+    } else if hovered {
+        20.0
+    } else {
+        return;
+    };
+    let bar = Rect::from_center_size(pos2(rail.left() + 2.0, face.center().y), vec2(4.0, pill));
+    let radius = CornerRadius {
+        nw: 0,
+        sw: 0,
+        ne: 4,
+        se: 4,
+    };
+    ui.painter().rect_filled(bar, radius, theme::TEXT);
+}
+
+/// "Compactar vídeo", like Discord's green buttons under the servers.
+fn rail_tool(ui: &mut Ui, rail: Rect, selected: bool) -> bool {
+    let (row, _) = ui.allocate_exact_size(vec2(rail.width(), RAIL_FACE), Sense::hover());
+    let face = Rect::from_center_size(row.center(), vec2(RAIL_FACE, RAIL_FACE));
+    let response = ui
+        .interact(face, ui.scope_id().with("rail-compress"), Sense::click())
+        .on_hover_text("Compactar vídeo para o Discord")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let lit = selected || response.hovered();
+    rail_pill(ui, rail, face, selected, response.hovered());
+    let (radius, fill, color) = if lit {
+        (16, theme::GREEN, Color32::WHITE)
+    } else {
+        (24, theme::BG_MAIN, theme::GREEN)
+    };
+    ui.painter()
+        .rect_filled(face, CornerRadius::same(radius), fill);
+    paint_icon(
+        ui,
+        Icon::Compress,
+        Rect::from_center_size(face.center(), vec2(24.0, 24.0)),
+        color,
+    );
+    response.clicked()
 }
 
 fn rail_item(ui: &mut Ui, rail: Rect, server: &Server, selected: bool) -> bool {
@@ -133,27 +207,7 @@ fn rail_item(ui: &mut Ui, rail: Rect, server: &Server, selected: bool) -> bool {
         .on_hover_text(&server.name);
     let lit = selected || response.hovered();
 
-    // Discord's selection pill on the left edge: half on hover, whole when selected.
-    let pill = if selected {
-        40.0
-    } else if response.hovered() {
-        20.0
-    } else {
-        0.0
-    };
-    if pill > 0.0 {
-        let bar = Rect::from_center_size(pos2(rail.left() + 2.0, face.center().y), vec2(4.0, pill));
-        ui.painter().rect_filled(
-            bar.translate(vec2(0.0, 0.0)),
-            CornerRadius {
-                nw: 0,
-                sw: 0,
-                ne: 4,
-                se: 4,
-            },
-            theme::TEXT,
-        );
-    }
+    rail_pill(ui, rail, face, selected, response.hovered());
 
     let radius = if lit { 16 } else { 24 };
     if let Some(url) = &server.icon_url {
@@ -633,6 +687,12 @@ fn show_main(
 ) -> (Option<ShellAction>, Option<Rect>) {
     ui.painter().rect_filled(rect, 0.0, theme::BG_MAIN);
     let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_HEIGHT));
+    let stage = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
+    if model.compress_open {
+        compress_header(ui, head);
+        paint_header_shadow(ui, head);
+        return (None, Some(stage));
+    }
     let mut leave = None;
     match model.place {
         None => {
@@ -681,13 +741,48 @@ fn show_main(
     }
     paint_header_shadow(ui, head);
 
-    let stage = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
     if let Some((title, text)) = overlay_text(model) {
         empty_state(ui, stage, title, text);
         return (leave, None);
     }
     let player = model.place.map(|_| stage.shrink(STAGE_PADDING));
     (leave, player)
+}
+
+/// "Compactar vídeo" and what it is for, like a channel's name and topic.
+fn compress_header(ui: &Ui, head: Rect) {
+    let glyph = Rect::from_center_size(
+        pos2(head.left() + 16.0 + 11.0, head.center().y),
+        vec2(22.0, 22.0),
+    );
+    paint_icon(ui, Icon::Compress, glyph, theme::TEXT_DIM);
+    let title = paint_text(
+        ui,
+        pos2(glyph.right() + 8.0, head.center().y),
+        Align2::LEFT_CENTER,
+        "Compactar vídeo",
+        theme::font(15.0, Weight::Bold),
+        theme::TEXT,
+        head.right() - 16.0 - glyph.right() - 8.0,
+    );
+    let divider_x = title.right() + 8.0 + 4.0;
+    if divider_x + 16.0 > head.right() - 16.0 {
+        return;
+    }
+    ui.painter().rect_filled(
+        Rect::from_center_size(pos2(divider_x, head.center().y), vec2(1.0, 22.0)),
+        0.0,
+        theme::BG_ACTIVE,
+    );
+    paint_text(
+        ui,
+        pos2(divider_x + 4.0 + 8.0, head.center().y),
+        Align2::LEFT_CENTER,
+        "deixa qualquer vídeo com até 20 MB para mandar no Discord",
+        theme::font(14.0, Weight::Regular),
+        theme::TEXT_MUTED,
+        head.right() - 16.0 - divider_x - 12.0,
+    );
 }
 
 /// The header's right end while watching: the AO VIVO badge and "Sair da live".

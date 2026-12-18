@@ -2,6 +2,8 @@
 //! logged-in layout. Network work runs on the tokio runtime and comes back as `Event`s.
 
 mod chrome;
+mod compress_page;
+mod compress_text;
 mod dialog;
 mod going_live;
 mod lives;
@@ -31,6 +33,7 @@ use tokio::sync::oneshot;
 use crate::auth::Login;
 use crate::auth::loopback::login_with_discord;
 use crate::auth::store::SessionStore;
+use crate::compress::Compressor;
 use crate::desktop::deep_link::{self, TransmitLink};
 use crate::desktop::instance::Launches;
 use crate::desktop::tray::{self, AppTray, TrayCommand};
@@ -203,6 +206,9 @@ pub struct JanjaApp {
     votes: VoteMemory,
     /// "Novidades", once the app is open after an update.
     whats_new: Option<WhatsNew>,
+    /// "Compactar vídeo": its work goes on while other pages are open.
+    compress: Compressor,
+    compress_open: bool,
 }
 
 impl JanjaApp {
@@ -252,6 +258,8 @@ impl JanjaApp {
             None => (None, None),
         };
         let repaint = cc.egui_ctx.clone();
+        let compress = Compressor::new(Arc::new(move || repaint.request_repaint()));
+        let repaint = cc.egui_ctx.clone();
         let updater = Updater::start(
             runtime.clone(),
             install::is_installed(),
@@ -285,6 +293,8 @@ impl JanjaApp {
             pending_login,
             votes,
             whats_new,
+            compress,
+            compress_open: false,
         }
     }
 
@@ -596,14 +606,22 @@ impl JanjaApp {
 
     fn shell_action(&mut self, action: ShellAction) {
         match action {
+            ShellAction::OpenCompress => self.compress_open = true,
             ShellAction::SelectServer(guild_id) => {
+                self.compress_open = false;
                 if let Some(session) = &mut self.session {
                     session.selected_guild = Some(guild_id);
                 }
             }
             ShellAction::Logout => self.log_out(),
-            ShellAction::Pick { room_id, slot } => self.pick(&room_id, slot),
-            ShellAction::AddLive { room_id, slot } => self.add_live(&room_id, slot),
+            ShellAction::Pick { room_id, slot } => {
+                self.compress_open = false;
+                self.pick(&room_id, slot);
+            }
+            ShellAction::AddLive { room_id, slot } => {
+                self.compress_open = false;
+                self.add_live(&room_id, slot);
+            }
             ShellAction::Leave => {
                 if let Some(player) = self.session.as_mut().and_then(|s| s.player.as_mut()) {
                     player.leave();
@@ -627,6 +645,7 @@ impl JanjaApp {
                 }
             }
             ShellAction::Voice(VoiceAction::PickLive { room_id, slot }) => {
+                self.compress_open = false;
                 self.pick(&room_id, slot);
             }
             ShellAction::Voice(action) => {
@@ -847,9 +866,13 @@ impl JanjaApp {
             audience: session.broadcasting.audience(),
             rooms: session.rooms.as_ref(),
             broadcasts: &session.broadcasts,
+            compress_open: self.compress_open,
         };
         let output = shell::show(ui, rect, &model);
         drop(also_watching);
+        if let Some(page) = output.page {
+            compress_page::show(ui, page, &self.compress);
+        }
         let mut stage_action = None;
         if let Some(area) = output.player {
             let names = Names {
