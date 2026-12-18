@@ -26,21 +26,21 @@ pub const THUMB_WIDTH: i32 = 320;
 pub const THUMB_HEIGHT: i32 = 180;
 const ICON_SIZE: i32 = 32;
 /// Draws the window as DWM composes it (Chromium, games), not its old GDI content.
-const PW_RENDERFULLCONTENT: u32 = 2;
+pub(super) const PW_RENDERFULLCONTENT: u32 = 2;
 const ICON_TIMEOUT_MS: u32 = 100;
 
 /// A 32-bit top-down DIB selected into its own DC; freed on drop.
-struct Canvas {
-    dc: HDC,
+pub(super) struct Canvas {
+    pub(super) dc: HDC,
     bitmap: HBITMAP,
     previous: HGDIOBJ,
     bits: *mut u8,
-    width: i32,
-    height: i32,
+    pub(super) width: i32,
+    pub(super) height: i32,
 }
 
 impl Canvas {
-    fn new(width: i32, height: i32) -> Option<Self> {
+    pub(super) fn new(width: i32, height: i32) -> Option<Self> {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -69,6 +69,12 @@ impl Canvas {
                 height,
             })
         }
+    }
+
+    /// The pixels as GDI left them: BGRA rows, top first.
+    pub(super) fn bgra(&self) -> &[u8] {
+        // SAFETY: the DIB holds exactly width × height 32-bit pixels while the canvas lives.
+        unsafe { std::slice::from_raw_parts(self.bits, (self.width * self.height * 4) as usize) }
     }
 
     /// BGRA → RGBA; pictures GDI leaves without alpha come out opaque.

@@ -6,7 +6,8 @@
 //! froze under fullscreen games in the current app until it stopped doing that).
 //!
 //! Windows 10 can't drop the yellow border this capture draws around its source; there a
-//! screen goes through Desktop Duplication instead (`duplication`), like in Chromium.
+//! screen goes through Desktop Duplication instead (`duplication`) and a window is cut out
+//! of it, or drawn by itself when covered (`window_copy`), like in Chromium.
 
 use std::sync::mpsc::Sender;
 
@@ -30,6 +31,7 @@ use windows::core::{IInspectable, Interface, factory};
 
 use super::duplication::Duplication;
 use super::gpu::Gpu;
+use super::window_copy::WindowCopy;
 
 /// What a live shows: a whole monitor or one window, by handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +52,7 @@ pub enum Signal {
 
 /// The frame being worked on; dropping it hands the texture back to the pool.
 pub struct Captured {
-    _frame: Option<Direct3D11CaptureFrame>,
+    pub(super) _frame: Option<Direct3D11CaptureFrame>,
     pub texture: ID3D11Texture2D,
     /// The part of the texture with picture in it (a window can be smaller than the pool).
     pub width: u32,
@@ -62,6 +64,7 @@ pub struct Captured {
 pub enum Capture {
     Windows(WindowsCapture),
     Duplication(Duplication),
+    Window(WindowCopy),
 }
 
 pub struct WindowsCapture {
@@ -81,12 +84,16 @@ impl Capture {
             windows.begin()?;
             return Ok(Self::Windows(windows));
         }
-        // Windows 10: a screen without the border; a window (or a failure) keeps it.
-        if let Target::Monitor(monitor) = target {
-            match Duplication::start(gpu, monitor, signal) {
-                Ok(duplication) => return Ok(Self::Duplication(duplication)),
-                Err(error) => eprintln!("janja: captura com borda amarela: {error:#}"),
+        // Windows 10: never the border; only a failure here keeps it.
+        let started = match target {
+            Target::Monitor(monitor) => {
+                Duplication::start(gpu, monitor, signal).map(Self::Duplication)
             }
+            Target::Window(window) => WindowCopy::start(gpu, window, signal).map(Self::Window),
+        };
+        match started {
+            Ok(capture) => return Ok(capture),
+            Err(error) => eprintln!("janja: captura com borda amarela: {error:#}"),
         }
         windows.begin()?;
         Ok(Self::Windows(windows))
@@ -95,10 +102,21 @@ impl Capture {
     /// Desktop Duplication even where the border could be dropped, to test it anywhere.
     #[cfg(test)]
     pub fn duplication(gpu: &Gpu, target: Target, signal: Sender<Signal>) -> Result<Self> {
-        let Target::Monitor(monitor) = target else {
-            anyhow::bail!("only screens");
+        Ok(match target {
+            Target::Monitor(monitor) => {
+                Self::Duplication(Duplication::start(gpu, monitor, signal)?)
+            }
+            Target::Window(window) => Self::Window(WindowCopy::start(gpu, window, signal)?),
+        })
+    }
+
+    /// A window drawn by itself, as when something covers it, to test that path anywhere.
+    #[cfg(test)]
+    pub fn window_copy(gpu: &Gpu, target: Target, signal: Sender<Signal>) -> Result<Self> {
+        let Target::Window(window) = target else {
+            anyhow::bail!("only windows");
         };
-        Ok(Self::Duplication(Duplication::start(gpu, monitor, signal)?))
+        Ok(Self::Window(WindowCopy::copy_only(gpu, window, signal)?))
     }
 
     pub fn latest(&mut self) -> Result<Option<Captured>> {
@@ -111,6 +129,7 @@ impl Capture {
                 height: picture.height,
                 time_100ns: picture.time_100ns,
             })),
+            Self::Window(capture) => capture.latest(),
         }
     }
 }

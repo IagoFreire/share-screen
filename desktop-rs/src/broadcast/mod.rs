@@ -20,6 +20,7 @@ pub mod sources;
 pub mod system_audio;
 pub mod uplink;
 pub mod video;
+mod window_copy;
 
 #[cfg(test)]
 mod tests {
@@ -28,6 +29,7 @@ mod tests {
 
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
     use super::capture::{Capture, Signal, Target};
     use super::convert::Converter;
@@ -51,14 +53,19 @@ mod tests {
 
     /// Captures the main screen for a second and a half through `encoder`.
     fn capture_through(gpu: &Gpu, encoder: Encoder) -> Vec<EncodedFrame> {
-        capture_with(gpu, encoder, Capture::start)
+        capture_with(gpu, encoder, Capture::start, primary_monitor())
     }
 
     type Start = fn(&Gpu, Target, Sender<Signal>) -> anyhow::Result<Capture>;
 
-    fn capture_with(gpu: &Gpu, mut encoder: Encoder, start: Start) -> Vec<EncodedFrame> {
+    fn capture_with(
+        gpu: &Gpu,
+        mut encoder: Encoder,
+        start: Start,
+        target: Target,
+    ) -> Vec<EncodedFrame> {
         let (signal, signals) = channel();
-        let mut capture = start(gpu, primary_monitor(), signal).expect("capture");
+        let mut capture = start(gpu, target, signal).expect("capture");
         let mut converter = Converter::new(gpu).expect("converter");
         let mut frames = Vec::new();
         let started = Instant::now();
@@ -139,7 +146,33 @@ mod tests {
     fn desktop_duplication_makes_a_stream_the_player_decodes() {
         let gpu = Gpu::new(None).expect("gpu");
         let encoder = Encoder::software(SETTINGS).expect("software encoder");
-        let frames = capture_with(&gpu, encoder, Capture::duplication);
+        let frames = capture_with(&gpu, encoder, Capture::duplication, primary_monitor());
+        assert!(decoded_pictures(&frames) > 0);
+    }
+
+    /// The window in front, as Windows 10 captures windows: cut out of the screen.
+    fn front_window() -> Target {
+        // SAFETY: plain lookup.
+        let window = unsafe { GetForegroundWindow() };
+        assert!(!window.is_invalid(), "no window in front");
+        Target::Window(window.0 as isize)
+    }
+
+    #[test]
+    #[ignore = "needs a screen and a window in front"]
+    fn a_window_cut_from_the_screen_makes_a_stream_the_player_decodes() {
+        let gpu = Gpu::new(None).expect("gpu");
+        let encoder = Encoder::software(SETTINGS).expect("software encoder");
+        let frames = capture_with(&gpu, encoder, Capture::duplication, front_window());
+        assert!(decoded_pictures(&frames) > 0);
+    }
+
+    #[test]
+    #[ignore = "needs a screen and a window in front"]
+    fn a_window_drawn_by_itself_makes_a_stream_the_player_decodes() {
+        let gpu = Gpu::new(None).expect("gpu");
+        let encoder = Encoder::software(SETTINGS).expect("software encoder");
+        let frames = capture_with(&gpu, encoder, Capture::window_copy, front_window());
         assert!(decoded_pictures(&frames) > 0);
     }
 }
