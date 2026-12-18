@@ -21,6 +21,15 @@ const CLOSE: &str = "Entendi";
 /// What each version brought, newest first.
 const NOTES: &[Notes] = &[
     Notes {
+        version: "1.0.8",
+        title: "Novidades da Janja 1.0.8",
+        intro: "O que mudou:",
+        items: &[
+            "Compactar vídeo: escolha o formato de saída entre MP4 (H.264), MP4 (H.265) ou WMV.",
+            "Vídeo longo demais para 20 MB agora vai na compactação máxima, e a página diz até quanto cortar para caber no Discord.",
+        ],
+    },
+    Notes {
         version: "1.0.7",
         title: "Novidades da Janja 1.0.7",
         intro: "O que mudou:",
