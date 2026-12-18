@@ -9,6 +9,7 @@ use super::compress_text::{describe, duration, file_name, megabytes, percent, th
 use super::dialog::{self, ButtonKind};
 use super::theme::{self, Weight};
 use super::widgets::{Icon, paint_icon, paint_text};
+use crate::compress::format::Format;
 use crate::compress::plan::{self, LIMIT_BYTES, Source, Verdict};
 use crate::compress::{self, Compressor, State};
 
@@ -44,6 +45,10 @@ pub fn show(ui: &mut Ui, rect: Rect, compressor: &Compressor) {
             if let Some((source, outcome)) = preview_of(&state) {
                 ui.add_space(GAP);
                 preview(ui, &column, &source, outcome);
+            }
+            if can_pick_format(&state) {
+                ui.add_space(GAP);
+                format_picker(ui, &column, compressor);
             }
             ui.add_space(GAP);
             actions(ui, &column, &state, compressor);
@@ -91,7 +96,7 @@ fn intro(ui: &mut Ui, column: &Column) {
     let text = dialog::wrapped(
         ui,
         "A Janja baixa a qualidade só o necessário para o vídeo caber em 20 MB. O original \
-         fica intacto: a cópia compactada sai em MP4, na mesma pasta.",
+         fica intacto: a cópia compactada sai no formato que você escolher, na mesma pasta.",
         14.0,
         theme::TEXT_MUTED,
         column.width,
@@ -536,6 +541,88 @@ fn stat(ui: &Ui, rect: Rect, label: &str, value: &str, color: Color32) {
         color,
         rect.width(),
     );
+}
+
+// --- The format ---
+
+const FORMAT_HEIGHT: f32 = 36.0;
+const FORMAT_GAP: f32 = 8.0;
+
+/// Before compressing: once the copy is being made, its format is set.
+fn can_pick_format(state: &State) -> bool {
+    matches!(
+        state,
+        State::Chosen {
+            verdict: Verdict::Squeeze(_),
+            ..
+        } | State::Failed {
+            verdict: Verdict::Squeeze(_),
+            ..
+        }
+    )
+}
+
+fn format_picker(ui: &mut Ui, column: &Column, compressor: &Compressor) {
+    let label = column.row(ui, 14.0);
+    paint_text(
+        ui,
+        label.min,
+        Align2::LEFT_TOP,
+        "FORMATO DE SAÍDA",
+        theme::font(11.0, Weight::Bold),
+        theme::TEXT_DIM,
+        label.width(),
+    );
+    ui.add_space(8.0);
+    let row = column.row(ui, FORMAT_HEIGHT);
+    let count = Format::ALL.len() as f32;
+    let width = (row.width() - FORMAT_GAP * (count - 1.0)) / count;
+    let chosen = compressor.format();
+    for (index, format) in Format::ALL.into_iter().enumerate() {
+        let left = row.left() + index as f32 * (width + FORMAT_GAP);
+        let rect = Rect::from_min_size(pos2(left, row.top()), egui::vec2(width, FORMAT_HEIGHT));
+        if format_choice(ui, rect, format, format == chosen) {
+            compressor.set_format(format);
+        }
+    }
+    ui.add_space(8.0);
+    let note = dialog::wrapped(
+        ui,
+        compressor.format().note(),
+        13.0,
+        theme::TEXT_MUTED,
+        column.width,
+        18.0,
+    );
+    let rect = column.row(ui, note.size().y);
+    ui.painter().galley(rect.min, note, theme::TEXT_MUTED);
+}
+
+/// One of the format buttons: blurple when chosen.
+fn format_choice(ui: &Ui, rect: Rect, format: Format, chosen: bool) -> bool {
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("format", format.label())),
+        Sense::click(),
+    );
+    let fill = match (chosen, response.hovered()) {
+        (true, _) => theme::BLURPLE,
+        (false, true) => theme::BG_ACTIVE,
+        (false, false) => theme::BG_RAISED,
+    };
+    let text = if chosen { Color32::WHITE } else { theme::TEXT };
+    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        format.label(),
+        theme::font(14.0, Weight::Semibold),
+        text,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
 }
 
 // --- What can be done ---

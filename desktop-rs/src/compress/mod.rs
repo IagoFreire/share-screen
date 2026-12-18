@@ -1,6 +1,7 @@
 //! "Compactar vídeo": a video squeezed until it fits Discord's 20 MB. The work runs on
 //! its own thread; the page reads a copy of where it is.
 
+pub mod format;
 mod media;
 pub mod plan;
 
@@ -8,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use format::Format;
 use plan::{LIMIT_BYTES, Plan, Source, Verdict};
 
 /// Tries before giving up on fitting; the last one uses Windows' software encoder, which
@@ -66,6 +68,8 @@ pub struct Compressor {
     cancel: Arc<AtomicBool>,
     /// The Windows file dialog is open.
     picking: Arc<AtomicBool>,
+    /// What the next copy comes out as.
+    format: Mutex<Format>,
     repaint: Repaint,
 }
 
@@ -75,8 +79,18 @@ impl Compressor {
             state: Arc::new(Mutex::new(State::Empty)),
             cancel: Arc::new(AtomicBool::new(false)),
             picking: Arc::new(AtomicBool::new(false)),
+            format: Mutex::new(Format::default()),
             repaint,
         }
+    }
+
+    pub fn format(&self) -> Format {
+        *self.format.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The picker; a copy already being made keeps its own.
+    pub fn set_format(&self, format: Format) {
+        *self.format.lock().unwrap_or_else(PoisonError::into_inner) = format;
     }
 
     pub fn state(&self) -> State {
@@ -126,6 +140,7 @@ impl Compressor {
             } => (path, source, plan),
             _ => return,
         };
+        let format = self.format();
         self.cancel.store(false, Ordering::SeqCst);
         set(
             &self.state,
@@ -148,6 +163,7 @@ impl Compressor {
                 cancel: &cancel,
                 path: &path,
                 source,
+                format,
             };
             job.run(plan);
         });
@@ -197,6 +213,7 @@ struct Job<'a> {
     cancel: &'a AtomicBool,
     path: &'a Path,
     source: Source,
+    format: Format,
 }
 
 enum Outcome {
@@ -229,7 +246,7 @@ impl Job<'_> {
     }
 
     fn attempts(&self, first: Plan) -> anyhow::Result<Outcome> {
-        let output = output_path(self.path);
+        let output = output_path(self.path, self.format);
         let mut plan = first;
         for attempt in 1..=MAX_ATTEMPTS {
             let hardware = attempt < MAX_ATTEMPTS;
@@ -268,37 +285,46 @@ impl Job<'_> {
         hardware: bool,
     ) -> anyhow::Result<bool> {
         let mut shown = -1.0f32;
-        let ended = media::transcode(self.path, output, &self.source, plan, hardware, |done| {
-            if done - shown >= PROGRESS_STEP || done >= 1.0 {
-                shown = done;
-                let working = State::Working {
-                    path: self.path.to_owned(),
-                    source: self.source,
-                    plan: *plan,
-                    progress: done,
-                    attempt,
-                };
-                set(self.state, self.repaint, working);
-            }
-            !self.cancel.load(Ordering::SeqCst)
-        })?;
+        let ended = media::transcode(
+            self.path,
+            output,
+            &self.source,
+            plan,
+            self.format,
+            hardware,
+            |done| {
+                if done - shown >= PROGRESS_STEP || done >= 1.0 {
+                    shown = done;
+                    let working = State::Working {
+                        path: self.path.to_owned(),
+                        source: self.source,
+                        plan: *plan,
+                        progress: done,
+                        attempt,
+                    };
+                    set(self.state, self.repaint, working);
+                }
+                !self.cancel.load(Ordering::SeqCst)
+            },
+        )?;
         Ok(matches!(ended, media::Ended::Finished))
     }
 }
 
-/// `<name> (Discord).mp4` next to the original, numbered when that is taken.
-pub fn output_path(input: &Path) -> PathBuf {
+/// `<name> (Discord).mp4` (or `.wmv`) next to the original, numbered when that is taken.
+pub fn output_path(input: &Path, format: Format) -> PathBuf {
+    let extension = format.extension();
     let folder = input.parent().unwrap_or_else(|| Path::new("."));
     let stem = input
         .file_stem()
         .map_or_else(|| "video".into(), |stem| stem.to_string_lossy());
     (1..1000)
         .map(|n| match n {
-            1 => folder.join(format!("{stem} (Discord).mp4")),
-            n => folder.join(format!("{stem} (Discord {n}).mp4")),
+            1 => folder.join(format!("{stem} (Discord).{extension}")),
+            n => folder.join(format!("{stem} (Discord {n}).{extension}")),
         })
         .find(|candidate| !candidate.exists())
-        .unwrap_or_else(|| folder.join(format!("{stem} (Discord).mp4")))
+        .unwrap_or_else(|| folder.join(format!("{stem} (Discord).{extension}")))
 }
 
 /// "Abrir pasta": Explorer with the file selected.
@@ -376,9 +402,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).expect("temp folder");
         let input = folder.join("clipe.mkv");
-        assert_eq!(output_path(&input), folder.join("clipe (Discord).mp4"));
+        assert_eq!(
+            output_path(&input, Format::H264),
+            folder.join("clipe (Discord).mp4")
+        );
         std::fs::write(folder.join("clipe (Discord).mp4"), b"x").expect("write");
-        assert_eq!(output_path(&input), folder.join("clipe (Discord 2).mp4"));
+        assert_eq!(
+            output_path(&input, Format::H264),
+            folder.join("clipe (Discord 2).mp4")
+        );
+        assert_eq!(
+            output_path(&input, Format::Wmv),
+            folder.join("clipe (Discord).wmv")
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -387,24 +423,32 @@ mod tests {
     #[ignore = "needs a real video"]
     fn a_real_video_comes_out_under_20_mb() {
         let path = PathBuf::from(std::env::var("JANJA_COMPRESS_SAMPLE").expect("sample path"));
-        let compressor = Compressor::new(Arc::new(|| {}));
-        compressor.open(path);
-        let state = wait(&compressor);
-        eprintln!("read: {state:?}");
-        compressor.start();
-        let started = std::time::Instant::now();
-        match wait(&compressor) {
-            State::Done { output, bytes, .. } => {
-                eprintln!(
-                    "{} bytes in {:?}: {}",
-                    bytes,
-                    started.elapsed(),
-                    output.display()
-                );
-                assert!(bytes <= LIMIT_BYTES);
-                assert_eq!(std::fs::metadata(&output).expect("output").len(), bytes);
+        for format in Format::ALL {
+            let compressor = Compressor::new(Arc::new(|| {}));
+            compressor.set_format(format);
+            compressor.open(path.clone());
+            let state = wait(&compressor);
+            eprintln!("read: {state:?}");
+            compressor.start();
+            let started = std::time::Instant::now();
+            match wait(&compressor) {
+                State::Done { output, bytes, .. } => {
+                    eprintln!(
+                        "{format:?}: {} bytes in {:?}: {}",
+                        bytes,
+                        started.elapsed(),
+                        output.display()
+                    );
+                    assert!(bytes <= LIMIT_BYTES);
+                    assert_eq!(std::fs::metadata(&output).expect("output").len(), bytes);
+                    assert!(
+                        output
+                            .extension()
+                            .is_some_and(|ext| ext == format.extension())
+                    );
+                }
+                other => panic!("{format:?} not done: {other:?}"),
             }
-            other => panic!("not done: {other:?}"),
         }
     }
 

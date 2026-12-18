@@ -1,5 +1,6 @@
 //! Reading a video and writing it again smaller, with Windows' own Media Foundation: the
-//! Source Reader decodes (and resizes) it, the Sink Writer encodes H.264 + AAC into an MP4.
+//! Source Reader decodes (and resizes) it, the Sink Writer encodes H.264 or H.265 + AAC
+//! into an MP4, or WMV + WMA into a WMV.
 //! Nothing to install: every Windows 10/11 has both.
 
 use std::path::Path;
@@ -18,15 +19,18 @@ use windows::Win32::Media::MediaFoundation::{
     MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE,
     MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_SOURCE_READERF_STREAMTICK,
     MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_PCM,
-    MFCreateAttributes, MFCreateMediaType, MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL,
-    MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_NOSOCKET, MFStartup,
-    MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_NV12,
-    MFVideoInterlace_Progressive, eAVEncCommonRateControlMode_UnconstrainedVBR,
-    eAVEncH264VProfile_High,
+    MFAudioFormat_WMAudioV8, MFCreateAttributes, MFCreateMediaType, MFCreateSinkWriterFromURL,
+    MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_NOSOCKET,
+    MFStartup, MFT_ENUM_FLAG_ALL, MFTranscodeContainerType_ASF, MFTranscodeContainerType_MPEG4,
+    MFTranscodeGetAudioOutputAvailableTypes, MFVideoFormat_H264, MFVideoFormat_HEVC,
+    MFVideoFormat_NV12, MFVideoFormat_WMV3, MFVideoInterlace_Progressive,
+    eAVEncCommonRateControlMode_UnconstrainedVBR, eAVEncH264VProfile_High,
+    eAVEncH265VProfile_Main_420_8,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-use windows::core::{GUID, HSTRING};
+use windows::core::{GUID, HSTRING, Interface};
 
+use super::format::Format;
 use super::plan::{Plan, Source};
 
 const HNS_PER_SECOND: f64 = 10_000_000.0;
@@ -169,6 +173,58 @@ fn aac_type(pcm: Pcm, kbps: u32) -> Result<IMFMediaType> {
     }
 }
 
+/// WMA only takes the exact types its encoder lists: the richest one at or under `kbps`
+/// for this sound, else the leanest.
+fn wma_type(pcm: Pcm, kbps: u32) -> Result<IMFMediaType> {
+    let target = kbps * 1000 / 8;
+    // SAFETY: queries on a collection and media types owned here.
+    let offered: Vec<(u32, IMFMediaType)> = unsafe {
+        let types = MFTranscodeGetAudioOutputAvailableTypes(
+            &MFAudioFormat_WMAudioV8,
+            MFT_ENUM_FLAG_ALL.0 as u32,
+            None,
+        )
+        .context("O Windows não tem o codificador de som WMA")?;
+        (0..types.GetElementCount()?)
+            .filter_map(|index| types.GetElement(index).ok()?.cast::<IMFMediaType>().ok())
+            .filter(|media| {
+                media.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).ok() == Some(pcm.rate)
+                    && media.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).ok() == Some(pcm.channels)
+            })
+            .filter_map(|media| {
+                let bytes = media.GetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND).ok()?;
+                Some((bytes, media))
+            })
+            .collect()
+    };
+    let under = offered
+        .iter()
+        .filter(|(bytes, _)| *bytes <= target)
+        .max_by_key(|(bytes, _)| *bytes);
+    let leanest = offered.iter().min_by_key(|(bytes, _)| *bytes);
+    under
+        .or(leanest)
+        .map(|(_, media)| media.clone())
+        .context("O codificador de som WMA não aceitou esse áudio")
+}
+
+/// The container, the encoded picture and its profile for a format.
+fn video_codec(format: Format) -> (&'static GUID, &'static GUID, Option<u32>) {
+    match format {
+        Format::H264 => (
+            &MFTranscodeContainerType_MPEG4,
+            &MFVideoFormat_H264,
+            Some(eAVEncH264VProfile_High.0 as u32),
+        ),
+        Format::Hevc => (
+            &MFTranscodeContainerType_MPEG4,
+            &MFVideoFormat_HEVC,
+            Some(eAVEncH265VProfile_Main_420_8.0 as u32),
+        ),
+        Format::Wmv => (&MFTranscodeContainerType_ASF, &MFVideoFormat_WMV3, None),
+    }
+}
+
 /// Asks the reader for NV12 at the plan's size (it resizes); falls back to the source's
 /// own size, and says which it got.
 fn ask_for_pictures(reader: &IMFSourceReader, plan: &Plan) -> Result<Plan> {
@@ -246,7 +302,14 @@ struct Writer {
     audio: Option<u32>,
 }
 
-fn open_writer(output: &Path, plan: &Plan, sound: Option<Pcm>, hardware: bool) -> Result<Writer> {
+fn open_writer(
+    output: &Path,
+    plan: &Plan,
+    format: Format,
+    sound: Option<Pcm>,
+    hardware: bool,
+) -> Result<Writer> {
+    let (container, codec, profile) = video_codec(format);
     let settings = attributes(&[
         (
             &MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
@@ -255,29 +318,48 @@ fn open_writer(output: &Path, plan: &Plan, sound: Option<Pcm>, hardware: bool) -
         (&MF_SINK_WRITER_DISABLE_THROTTLING, 1),
     ])?;
     // The encoder's rate control: an average over the whole video, spent where it's needed.
-    let encoding = attributes(&[
-        (
-            &CODECAPI_AVEncCommonRateControlMode,
-            eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32,
-        ),
-        (&CODECAPI_AVEncCommonMeanBitRate, plan.video_kbps * 1000),
-    ])?;
+    // WMV keeps its own steady rate, set on the encoded type.
+    let encoding = match format {
+        Format::Wmv => None,
+        Format::H264 | Format::Hevc => Some(attributes(&[
+            (
+                &CODECAPI_AVEncCommonRateControlMode,
+                eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32,
+            ),
+            (&CODECAPI_AVEncCommonMeanBitRate, plan.video_kbps * 1000),
+        ])?),
+    };
+    let refused = match format {
+        Format::Hevc => {
+            "Este PC não tem codificador H.265. Escolha MP4 (H.264) ou instale as Extensões \
+             de Vídeo HEVC da Microsoft Store"
+        }
+        Format::H264 | Format::Wmv => "O codificador de vídeo do Windows recusou esse tamanho",
+    };
     // SAFETY: calls on objects owned here; strings and types live through each call.
     unsafe {
-        settings.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        settings.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, container)?;
         let sink = MFCreateSinkWriterFromURL(&HSTRING::from(output), None, &settings)
             .context("Não deu para criar o arquivo compactado")?;
-        let encoded = video_type(&MFVideoFormat_H264, plan)?;
+        let encoded = video_type(codec, plan)?;
         encoded.SetUINT32(&MF_MT_AVG_BITRATE, plan.video_kbps * 1000)?;
-        encoded.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
-        let video = sink.AddStream(&encoded).context("codificador de vídeo")?;
-        sink.SetInputMediaType(video, &video_type(&MFVideoFormat_NV12, plan)?, &encoding)
-            .context("O codificador de vídeo do Windows recusou esse tamanho")?;
+        if let Some(profile) = profile {
+            encoded.SetUINT32(&MF_MT_MPEG2_PROFILE, profile)?;
+        }
+        let video = sink.AddStream(&encoded).context(refused)?;
+        sink.SetInputMediaType(
+            video,
+            &video_type(&MFVideoFormat_NV12, plan)?,
+            encoding.as_ref(),
+        )
+        .context(refused)?;
         let audio = match sound {
             Some(pcm) => {
-                let index = sink
-                    .AddStream(&aac_type(pcm, plan.audio_kbps)?)
-                    .context("codificador de som")?;
+                let encoded = match format {
+                    Format::Wmv => wma_type(pcm, plan.audio_kbps)?,
+                    Format::H264 | Format::Hevc => aac_type(pcm, plan.audio_kbps)?,
+                };
+                let index = sink.AddStream(&encoded).context("codificador de som")?;
                 sink.SetInputMediaType(index, &pcm_type(pcm)?, None)
                     .context("O codificador de som do Windows recusou esse áudio")?;
                 Some(index)
@@ -371,6 +453,7 @@ pub fn transcode(
     output: &Path,
     source: &Source,
     plan: &Plan,
+    format: Format,
     hardware: bool,
     mut progress: impl FnMut(f32) -> bool,
 ) -> Result<Ended> {
@@ -391,7 +474,7 @@ pub fn transcode(
     } else {
         None
     };
-    let writer = open_writer(output, &plan, sound, hardware)?;
+    let writer = open_writer(output, &plan, format, sound, hardware)?;
     let mut gate = FrameGate::new(source.fps, plan.fps);
     let frame_length = (HNS_PER_SECOND / f64::from(plan.fps)) as i64;
     let mut video_stream = None;
