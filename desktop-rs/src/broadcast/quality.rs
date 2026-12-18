@@ -79,6 +79,7 @@ impl BitrateLevel {
 }
 
 /// Opus settings for each "Qualidade do som" choice.
+#[derive(Clone, Copy)]
 pub struct AudioPreset {
     pub bitrate_kbps: u32,
     pub complexity: i32,

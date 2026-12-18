@@ -11,6 +11,7 @@ pub mod gate;
 pub mod gpu;
 pub mod live;
 pub mod mft;
+mod mixes;
 pub mod parameter_sets;
 pub mod quality;
 mod readback;

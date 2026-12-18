@@ -1,6 +1,6 @@
 //! The player bar's extra buttons and the little panels they open, drawn like the
 //! current app's (ui/app.css): "Na sala" beside the status, and to the left of
-//! "Atualizar" the quality picker, "Ganho" and "Apps"; for admins also "assistir
+//! "Atualizar" the quality picker, "Ganho", "Sons" and "Apps"; for admins also "assistir
 //! oculto", the alert bell and "Encerrar". Plus "Estatísticas" (Ctrl+Shift+S).
 
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use crate::player::admin::{
     self, ALERT_ITEMS, AppAudioRow, GAIN_PRESETS, GAIN_STEP_PERCENT, MAX_GAIN_PERCENT,
     QualityChoice,
 };
+use crate::player::muted::{self, MutedAppRow};
 
 /// `.gain-pop` and friends: #1e1f22 with a faint ring.
 const POP: Color32 = Color32::from_rgb(0x1e, 0x1f, 0x22);
@@ -38,6 +39,7 @@ pub enum Menu {
     None,
     Alert,
     Gain,
+    Sounds,
     Apps,
     Quality,
     Viewers,
@@ -79,6 +81,7 @@ fn toggle(ctx: &egui::Context, player: &mut Player, menu: Menu) {
 pub struct Anchors {
     alert: Option<Rect>,
     gain: Option<Rect>,
+    sounds: Option<Rect>,
     apps: Option<Rect>,
     quality: Option<Rect>,
     viewers: Option<Rect>,
@@ -86,7 +89,7 @@ pub struct Anchors {
 
 // --- The bar's buttons ---
 
-/// Right to left after "Atualizar": the quality picker, "Ganho", "Apps".
+/// Right to left after "Atualizar": the quality picker, "Ganho", "Sons", "Apps".
 pub fn text_buttons(ui: &mut Ui, row: &mut Row<'_>, player: &mut Player, anchors: &mut Anchors) {
     let open = open_menu(ui.ctx());
     if let Some(layers) = player.quality_layers() {
@@ -99,17 +102,31 @@ pub fn text_buttons(ui: &mut Ui, row: &mut Row<'_>, player: &mut Player, anchors
             toggle(ui.ctx(), player, Menu::Quality);
         }
     }
-    if !player.can_moderate() {
-        return;
+    let moderates = player.can_moderate();
+    if moderates {
+        let percent = player.gain_percent();
+        let label = admin::gain_button_label(percent);
+        let tip = "Ganho do som para todos (só admin)";
+        let expanded = open == Menu::Gain;
+        let (rect, clicked) = text_button(ui, row, "gain", &label, tip, percent != 100, expanded);
+        anchors.gain = Some(rect);
+        if clicked {
+            toggle(ui.ctx(), player, Menu::Gain);
+        }
     }
-    let percent = player.gain_percent();
-    let label = admin::gain_button_label(percent);
-    let tip = "Ganho do som para todos (só admin)";
-    let expanded = open == Menu::Gain;
-    let (rect, clicked) = text_button(ui, row, "gain", &label, tip, percent != 100, expanded);
-    anchors.gain = Some(rect);
-    if clicked {
-        toggle(ui.ctx(), player, Menu::Gain);
+    if let Some(rows) = player.muted_app_rows() {
+        let label = muted::muted_apps_button_label(&rows);
+        let tip = "Silenciar um app desta live só pra você";
+        let boosted = rows.iter().any(|row| row.muted);
+        let expanded = open == Menu::Sounds;
+        let (rect, clicked) = text_button(ui, row, "sounds", &label, tip, boosted, expanded);
+        anchors.sounds = Some(rect);
+        if clicked {
+            toggle(ui.ctx(), player, Menu::Sounds);
+        }
+    }
+    if !moderates {
+        return;
     }
     if let Some(rows) = player.app_audio_rows() {
         let label = admin::app_audio_button_label(&rows);
@@ -238,6 +255,7 @@ pub fn show_open_menu(ui: &mut Ui, player: &mut Player, anchors: &Anchors) {
         Menu::None => return,
         Menu::Alert => anchors.alert,
         Menu::Gain => anchors.gain,
+        Menu::Sounds => anchors.sounds,
         Menu::Apps => anchors.apps,
         Menu::Quality => anchors.quality,
         Menu::Viewers => anchors.viewers,
@@ -253,6 +271,7 @@ pub fn show_open_menu(ui: &mut Ui, player: &mut Player, anchors: &Anchors) {
     let size = match menu {
         Menu::Alert => alert_size(),
         Menu::Gain => gain_size(ui),
+        Menu::Sounds => sounds_size(ui, player),
         Menu::Apps => apps_size(ui, player),
         Menu::Quality => quality_size(ui, player),
         Menu::Viewers | Menu::None => viewers_size(ui, player),
@@ -274,6 +293,7 @@ pub fn show_open_menu(ui: &mut Ui, player: &mut Player, anchors: &Anchors) {
             picked = match menu {
                 Menu::Alert => alert_pop(ui, rect, player),
                 Menu::Gain => gain_pop(ui, rect, player),
+                Menu::Sounds => sounds_pop(ui, rect, player),
                 Menu::Apps => apps_pop(ui, rect, player),
                 Menu::Quality => quality_pop(ui, rect, player),
                 Menu::Viewers => viewers_pop(ui, rect, player),
@@ -594,6 +614,107 @@ fn app_row(ui: &mut Ui, row: &AppAudioRow, player: &mut Player) {
     }
     if response.clicked() && !waiting {
         player.set_app_audio_disabled(&row.exe, !disabled);
+    }
+}
+
+// "Sons desta live"
+
+const SOUNDS_HINT: &str = "Silenciar tira o som do app só pra você; os outros continuam ouvindo.";
+
+fn sounds_size(ui: &Ui, player: &Player) -> Vec2 {
+    let hint = hint_galley(ui, APPS_WIDTH - 24.0, SOUNDS_HINT).size().y;
+    let rows = player.muted_app_rows().map_or(0, |rows| rows.len());
+    vec2(
+        APPS_WIDTH,
+        12.0 + 16.0 + 2.0 + hint + 10.0 + apps_list_height(rows) + 12.0,
+    )
+}
+
+fn sounds_pop(ui: &mut Ui, rect: Rect, player: &mut Player) -> bool {
+    let inner = rect.shrink(12.0);
+    let mut y = inner.top() + title(ui, inner.left_top(), "Sons desta live") + 2.0;
+    y += hint(ui, pos2(inner.left(), y), inner.width(), SOUNDS_HINT) + 10.0;
+    let rows = player.muted_app_rows().unwrap_or_default();
+    if rows.is_empty() {
+        ui.painter().text(
+            pos2(inner.left(), y),
+            Align2::LEFT_TOP,
+            "Nenhum app com som agora.",
+            theme::font(12.0, Weight::Regular),
+            HINT,
+        );
+        return false;
+    }
+    let list = Rect::from_min_size(
+        pos2(inner.left(), y),
+        vec2(inner.width(), apps_list_height(rows.len())),
+    );
+    let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+    egui::ScrollArea::vertical()
+        .id_salt("janja-sounds-list")
+        .max_height(list.height())
+        .auto_shrink([false, false])
+        .show(&mut list_ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for row in &rows {
+                sound_row(ui, row, player);
+            }
+        });
+    false
+}
+
+/// Like an "Apps" row, but the choice is this viewer's alone, so it takes at once.
+fn sound_row(ui: &mut Ui, row: &MutedAppRow, player: &mut Player) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), APP_ROW), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(4), ROW);
+    let toggle = Rect::from_min_size(
+        pos2(rect.right() - 4.0 - 68.0, rect.top() + 4.0),
+        vec2(68.0, rect.height() - 8.0),
+    );
+    let name_color = if row.muted { HINT } else { theme::TEXT };
+    let name = paint_text(
+        ui,
+        pos2(rect.left() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        &row.name,
+        theme::font(13.0, Weight::Semibold),
+        name_color,
+        toggle.left() - 16.0 - rect.left(),
+    );
+    if row.muted {
+        ui.painter().hline(
+            name.x_range(),
+            name.center().y,
+            Stroke::new(1.0, name_color),
+        );
+    }
+    let label = if row.muted { "Ouvir" } else { "Silenciar" };
+    let response = ui
+        .interact(
+            toggle,
+            Id::NULL.with(("janja-sound-toggle", &row.exe)),
+            Sense::click(),
+        )
+        .on_hover_text(format!("{label} {}", row.name));
+    let fill = match (response.hovered(), row.muted) {
+        (true, true) => GREEN_ACTIVE,
+        (true, false) => theme::RED_ACTIVE,
+        (false, _) => theme::BG_ACTIVE,
+    };
+    ui.painter()
+        .rect_filled(toggle, CornerRadius::same(4), fill);
+    ui.painter().text(
+        toggle.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::font(12.0, Weight::Semibold),
+        theme::TEXT,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.clicked() {
+        player.set_app_muted(&row.exe, !row.muted);
     }
 }
 

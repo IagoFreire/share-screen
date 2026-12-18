@@ -168,6 +168,7 @@ mod tests {
             clock,
             key_frame,
             layer: 0,
+            variant: 0,
             payload: &[],
         }
     }

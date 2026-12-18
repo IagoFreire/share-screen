@@ -12,6 +12,10 @@
 //!       Raw 48 kHz stereo f32 little-endian PCM on stdout, in 10 ms blocks, until stdin
 //!       closes (the app quit or ended the live). A `disable a.exe,b.exe` line on stdin
 //!       replaces the apps an admin took out of the live; they're reported as "disabled".
+//!   audio-helper capture --split [same options]
+//!       Each app's sound apart instead of the mix, so the app can make mixes without the
+//!       apps a viewer muted: every 10 ms a record of `u8 count`, then per captured app
+//!       `u8 name length`, its exe name (UTF-8), and its 10 ms block as above.
 
 mod drift;
 mod policy;
@@ -70,13 +74,19 @@ struct Args {
     command: String,
     exclude: Vec<String>,
     exclude_pid: Option<u32>,
+    /// Each app's sound apart (see the module docs) instead of the mix.
+    split: bool,
 }
 
 fn parse_args() -> Res<Args> {
     let mut raw = std::env::args().skip(1);
     let command = raw.next().ok_or("usage: audio-helper <sessions|capture> [options]")?;
-    let mut args = Args { command, exclude: Vec::new(), exclude_pid: None };
+    let mut args = Args { command, exclude: Vec::new(), exclude_pid: None, split: false };
     while let Some(flag) = raw.next() {
+        if flag == "--split" {
+            args.split = true;
+            continue;
+        }
         let value = raw.next().ok_or_else(|| format!("missing value for {flag}"))?;
         match flag.as_str() {
             "--exclude" => {
@@ -179,6 +189,8 @@ fn print_sessions(args: &Args) -> Res<()> {
 
 /// One app's capture, shared by its capture thread, the mixer and the scanner.
 struct Capture {
+    /// The captured process's exe name, which a split record carries.
+    exe: String,
     samples: Mutex<VecDeque<f32>>,
     stopped: AtomicBool,
     /// The capture ended with an error rather than being stopped.
@@ -189,8 +201,9 @@ struct Capture {
 }
 
 impl Capture {
-    fn new() -> Self {
+    fn new(exe: String) -> Self {
         Capture {
+            exe,
             samples: Mutex::new(VecDeque::new()),
             stopped: AtomicBool::new(false),
             failed: AtomicBool::new(false),
@@ -262,8 +275,8 @@ fn capture_loop(pid: u32, source: &Capture) -> Res<()> {
     Ok(())
 }
 
-fn start_source(pid: u32) -> Arc<Capture> {
-    let capture = Arc::new(Capture::new());
+fn start_source(pid: u32, exe: String) -> Arc<Capture> {
+    let capture = Arc::new(Capture::new(exe));
     let thread_capture = Arc::clone(&capture);
     thread::spawn(move || {
         if let Err(error) = capture_loop(pid, &thread_capture) {
@@ -432,7 +445,7 @@ fn rescan(
             if debug {
                 eprintln!("capture {pid} ({}) ancestors {:?}", exe_name(system, *pid), ancestors(system, *pid));
             }
-            start_source(*pid)
+            start_source(*pid, exe_name(system, *pid))
         });
     }
     // Already out of `candidates` (the policy excludes them); listed so admins see them.
@@ -445,8 +458,10 @@ fn rescan(
     Ok(())
 }
 
-fn mix_block(inputs: &mut HashMap<u32, MixInput>) -> Vec<f32> {
-    let mut mix = vec![0.0f32; BLOCK_SAMPLES];
+/// One 10 ms block from each primed capture, with its exe name; a capture that ran dry
+/// gives what it had, padded with silence.
+fn pull_blocks(inputs: &mut HashMap<u32, MixInput>) -> Vec<(String, Vec<f32>)> {
+    let mut blocks = Vec::with_capacity(inputs.len());
     for source in inputs.values_mut() {
         let Ok(mut queue) = source.capture.samples.lock() else { continue };
         if !source.primed {
@@ -455,19 +470,45 @@ fn mix_block(inputs: &mut HashMap<u32, MixInput>) -> Vec<f32> {
                 continue;
             }
         }
-        let chunk = source.resampler.pull(&mut queue, BLOCK_FRAMES, TARGET_FRAMES);
+        let mut chunk = source.resampler.pull(&mut queue, BLOCK_FRAMES, TARGET_FRAMES);
         if chunk.iter().any(|sample| sample.abs() > AUDIBLE_SAMPLE) {
             source.capture.mark_audible(Instant::now());
         }
-        mix_into(&mut mix, &chunk);
         if chunk.len() < BLOCK_SAMPLES {
             // Ran dry: build the cushion up again.
             source.primed = false;
             source.resampler.restart();
+            chunk.resize(BLOCK_SAMPLES, 0.0);
         }
+        blocks.push((source.capture.exe.clone(), chunk));
+    }
+    blocks
+}
+
+fn mix_block(blocks: &[(String, Vec<f32>)]) -> Vec<f32> {
+    let mut mix = vec![0.0f32; BLOCK_SAMPLES];
+    for (_, chunk) in blocks {
+        mix_into(&mut mix, chunk);
     }
     clamp_all(&mut mix);
     mix
+}
+
+/// A split record (see the module docs). At most 255 apps; names cut to 255 bytes.
+fn split_record(blocks: &[(String, Vec<f32>)]) -> Vec<u8> {
+    let shown = &blocks[..blocks.len().min(u8::MAX as usize)];
+    let mut record = Vec::with_capacity(1 + shown.len() * (1 + 32 + BLOCK_SAMPLES * 4));
+    record.push(shown.len() as u8);
+    for (exe, chunk) in shown {
+        let mut name = exe.as_bytes();
+        if name.len() > u8::MAX as usize {
+            name = &name[..u8::MAX as usize];
+        }
+        record.push(name.len() as u8);
+        record.extend_from_slice(name);
+        record.extend(chunk.iter().flat_map(|sample| sample.to_le_bytes()));
+    }
+    record
 }
 
 /// The captures the mixer should read: (pid, capture) for every capture root.
@@ -539,7 +580,12 @@ fn run_capture(args: &Args) -> Res<()> {
             apply_roster(&mut inputs, roster);
         }
 
-        let bytes: Vec<u8> = mix_block(&mut inputs).iter().flat_map(|s| s.to_le_bytes()).collect();
+        let blocks = pull_blocks(&mut inputs);
+        let bytes: Vec<u8> = if args.split {
+            split_record(&blocks)
+        } else {
+            mix_block(&blocks).iter().flat_map(|s| s.to_le_bytes()).collect()
+        };
         if stdout.write_all(&bytes).and_then(|()| stdout.flush()).is_err() {
             return Ok(()); // the app stopped reading
         }
@@ -562,7 +608,7 @@ mod tests {
 
     #[test]
     fn a_capture_remembers_when_it_was_last_heard() {
-        let capture = Capture::new();
+        let capture = Capture::new(String::new());
         assert_eq!(capture.last_audible(), None);
 
         let heard = capture.started + Duration::from_millis(1500);
@@ -572,8 +618,26 @@ mod tests {
     }
 
     #[test]
+    fn a_split_record_carries_each_app_and_its_block() {
+        let blocks = vec![("game.exe".to_owned(), vec![0.5; BLOCK_SAMPLES]), ("x.exe".to_owned(), vec![0.0; BLOCK_SAMPLES])];
+        let record = split_record(&blocks);
+        assert_eq!(record[0], 2);
+        assert_eq!(record[1], 8);
+        assert_eq!(&record[2..10], b"game.exe");
+        assert_eq!(f32::from_le_bytes(record[10..14].try_into().unwrap()), 0.5);
+        let second = 10 + BLOCK_SAMPLES * 4;
+        assert_eq!(&record[second..second + 6], b"\x05x.exe");
+        assert_eq!(record.len(), 1 + 2 * BLOCK_SAMPLES * 4 + 1 + 8 + 1 + 5);
+    }
+
+    #[test]
+    fn an_empty_split_record_is_silence() {
+        assert_eq!(split_record(&[]), vec![0]);
+    }
+
+    #[test]
     fn the_roster_keeps_a_running_input_and_its_cushion() {
-        let kept = Arc::new(Capture::new());
+        let kept = Arc::new(Capture::new(String::new()));
         let mut inputs = HashMap::new();
         apply_roster(&mut inputs, vec![(1, Arc::clone(&kept))]);
         inputs.get_mut(&1).unwrap().primed = true;
@@ -585,14 +649,14 @@ mod tests {
 
     #[test]
     fn the_roster_adds_new_captures_and_drops_gone_or_replaced_ones() {
-        let gone = Arc::new(Capture::new());
-        let replaced = Arc::new(Capture::new());
+        let gone = Arc::new(Capture::new(String::new()));
+        let replaced = Arc::new(Capture::new(String::new()));
         let mut inputs = HashMap::new();
         apply_roster(&mut inputs, vec![(1, gone), (2, replaced)]);
         inputs.get_mut(&2).unwrap().primed = true;
 
-        let fresh = Arc::new(Capture::new());
-        let added = Arc::new(Capture::new());
+        let fresh = Arc::new(Capture::new(String::new()));
+        let added = Arc::new(Capture::new(String::new()));
         apply_roster(&mut inputs, vec![(2, Arc::clone(&fresh)), (3, Arc::clone(&added))]);
 
         let mut pids: Vec<u32> = inputs.keys().copied().collect();

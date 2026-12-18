@@ -6,7 +6,8 @@
  *   [1 byte  type      ] FrameType
  *   [8 bytes timestamp ] capture/send time, ms since epoch (double, for A/V sync)
  *   [4 bytes clock     ] monotonically increasing per-slot sequence number (uint32)
- *   [1 byte  flags     ] bit 0 = keyFrame (video only, ignored otherwise)
+ *   [1 byte  flags     ] bit 0 = keyFrame (video only), bits 1-2 = simulcast layer (video),
+ *                        bits 3-7 = audio mix variant (audio; see AudioVariant)
  *   [N bytes payload   ] raw encoded chunk (H.264 Annex B video, Opus audio) or UTF-8 JSON for control
  *
  * Header is fixed at 15 bytes; everything after is the payload.
@@ -18,6 +19,9 @@ const FLAG_KEYFRAME = 0b0000_0001;
 /** Bits 1-2: simulcast layer (0 = best). Senders that predate simulcast leave them 0. */
 const LAYER_SHIFT = 1;
 const LAYER_MASK = 0b0000_0110;
+/** Bits 3-7 of an audio frame: which mix it carries (0 = every app; see AudioVariant). */
+const VARIANT_SHIFT = 3;
+const VARIANT_MASK = 0b1111_1000;
 
 export enum FrameType {
   Video = 0,
@@ -39,6 +43,8 @@ export interface FrameHeader {
   keyFrame?: boolean;
   /** Simulcast layer of a video frame, 0 (best) to 3; 0 when the sender sends one. */
   layer?: number;
+  /** Mix variant of an audio frame (AudioVariant.id); 0, every app, from older senders. */
+  variant?: number;
 }
 
 export interface EncodedFrame extends FrameHeader {
@@ -53,7 +59,12 @@ export function encodeFrame(header: FrameHeader, payload: Uint8Array): Uint8Arra
   view.setUint8(1, header.type);
   view.setFloat64(2, header.timestamp, true);
   view.setUint32(10, header.clock >>> 0, true);
-  view.setUint8(14, (header.keyFrame ? FLAG_KEYFRAME : 0) | (((header.layer ?? 0) << LAYER_SHIFT) & LAYER_MASK));
+  view.setUint8(
+    14,
+    (header.keyFrame ? FLAG_KEYFRAME : 0) |
+      (((header.layer ?? 0) << LAYER_SHIFT) & LAYER_MASK) |
+      (((header.variant ?? 0) << VARIANT_SHIFT) & VARIANT_MASK),
+  );
 
   buffer.set(payload, FRAME_HEADER_BYTES);
   return buffer;
@@ -74,6 +85,7 @@ export function decodeFrame(data: ArrayBuffer | Uint8Array): EncodedFrame {
     clock: view.getUint32(10, true),
     keyFrame: (flags & FLAG_KEYFRAME) !== 0,
     layer: (flags & LAYER_MASK) >> LAYER_SHIFT,
+    variant: (flags & VARIANT_MASK) >> VARIANT_SHIFT,
     payload: bytes.subarray(FRAME_HEADER_BYTES),
   };
 }
@@ -126,6 +138,28 @@ export function isAppExeName(value: unknown): value is string {
 }
 
 /**
+ * Muting an app of a live only for yourself. A desktop presenter's sound is the mix of
+ * every app it captures; a viewer can't take one out of a mix, so the presenter makes
+ * the mixes: variant 0 has every app (what older viewers play), and each distinct set
+ * of apps some viewer muted gets a variant of its own, without them. The relay hands
+ * the presenter the sets in use (audio-variants) and gives every viewer only its own
+ * variant's frames, so a viewer still receives one stream.
+ */
+export interface AudioVariant {
+  /** 1 to MAX_AUDIO_VARIANTS; carried in audio frames' flags. */
+  id: number;
+  /** Exe names left out of this mix, lower case, sorted. */
+  muted: string[];
+}
+
+/** Mix variants a presenter makes at most; viewers past it hear every app. */
+export const MAX_AUDIO_VARIANTS = 8;
+/** Apps one viewer can mute at once. */
+export const MAX_MUTED_APPS = 16;
+/** Apps a broadcast lists for muting. */
+export const MAX_AUDIO_APPS = 32;
+
+/**
  * One live broadcast within a room. A room supports several at once (up to
  * MAX_PRESENTERS_PER_ROOM), each pinned to the frame header's `slot` field, and every
  * viewer picks exactly one to watch at a time -- so egress stays "viewers x bitrate"
@@ -145,6 +179,11 @@ export interface StreamInfo {
   audio: AudioParams | null;
   /** Simulcast versions on offer; absent for single-version senders (the browser tab). */
   layers?: LayerInfo[];
+  /**
+   * The apps a viewer can mute for themselves (AudioVariant), by exe name. Absent when
+   * the presenter can't make per-viewer mixes (the browser tab, the whole-PC sound).
+   */
+  audioApps?: string[];
   /**
    * Nobody but the presenter is watching, so the presenter sends nothing (see
    * audience-changed). Picking it brings it back within a keyframe.
@@ -257,7 +296,14 @@ export type ControlMessage =
     }
   /** Sent by the presenter tab (present.html). `presenterId` is the Discord user id
    *  so the Activity can tell "someone is presenting" from "*I* am presenting". */
-  | { kind: "start-presenting"; presenterId: string | null; audio: AudioParams | null; layers?: LayerInfo[] }
+  | {
+      kind: "start-presenting";
+      presenterId: string | null;
+      audio: AudioParams | null;
+      layers?: LayerInfo[];
+      /** The presenter makes mixes without the apps viewers muted (AudioVariant). */
+      audioVariants?: boolean;
+    }
   /** Server -> presenter tab: which slot was allocated. The tab must stamp this on every
    *  frame it sends; the relay overwrites it anyway, but matching avoids confusion. */
   | { kind: "presenting-started"; slot: number }
@@ -361,6 +407,15 @@ export type ControlMessage =
    * the new stream list, so late joiners get it too. 1 is as sent; see StreamInfo.gain.
    */
   | { kind: "set-stream-gain"; slot: number; gain: number }
+  /**
+   * Viewer -> server: the apps this viewer doesn't want to hear, by exe name; only their
+   * own sound changes (AudioVariant). Kept across broadcasts; empty hears everything.
+   */
+  | { kind: "set-muted-apps"; exes: string[] }
+  /** Server -> presenter: the mixes viewers need now, besides variant 0. */
+  | { kind: "audio-variants"; variants: AudioVariant[] }
+  /** Presenter -> server: the apps in its sound now, for StreamInfo.audioApps. */
+  | { kind: "presenter-audio-apps"; apps: string[] }
   /** Desktop presenter -> server: which apps its per-app audio is capturing (AppAudioStatus). */
   | { kind: "presenter-audio-status"; status: AppAudioStatus }
   /**

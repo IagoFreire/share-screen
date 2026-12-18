@@ -56,7 +56,21 @@ impl Sound {
             audio.set_disabled(exes);
         }
     }
+
+    /// Only the per-app sound can leave apps out of a mix.
+    fn makes_variants(&self) -> bool {
+        matches!(self, Self::Apps(_))
+    }
+
+    fn set_variants(&self, variants: Vec<(u8, Vec<String>)>) {
+        if let Self::Apps(audio) = self {
+            audio.set_variants(variants);
+        }
+    }
 }
+
+/// Mix variants a frame's flags can carry (0 to 31).
+const VARIANT_SLOTS: usize = 32;
 
 pub struct LiveRequest {
     pub target: Target,
@@ -137,12 +151,13 @@ impl Live {
             video,
             audio,
             slot: 0,
-            audio_clock: 0,
+            audio_clocks: [0; VARIANT_SLOTS],
             video_paused: false,
             audio_paused: false,
             layers_in_use: None,
             paused: Vec::new(),
             audio_status: None,
+            audio_apps: None,
             disabled_apps: Vec::new(),
             notify,
             probing: false,
@@ -199,12 +214,15 @@ struct Session {
     video: Video,
     audio: Option<Sound>,
     slot: u8,
-    audio_clock: u32,
+    /// Each mix variant's frame counter.
+    audio_clocks: [u32; VARIANT_SLOTS],
     video_paused: bool,
     audio_paused: bool,
     layers_in_use: Option<Vec<usize>>,
     paused: Vec<bool>,
     audio_status: Option<Value>,
+    /// The apps in the sound, last told to the relay; sent again once it has the live.
+    audio_apps: Option<Vec<String>>,
     disabled_apps: Vec<String>,
     notify: Notify,
     /// Probing starts once the relay has the live: it only answers presenters.
@@ -232,6 +250,9 @@ impl Session {
             "presenterId": user_id,
             "audio": audio,
         });
+        if self.audio.as_ref().is_some_and(Sound::makes_variants) {
+            message["audioVariants"] = json!(true);
+        }
         if self.simulcast {
             message["layers"] = self
                 .layers
@@ -319,6 +340,10 @@ impl Session {
                     self.link
                         .control(json!({"kind": "presenter-audio-status", "status": status}));
                 }
+                if let Some(apps) = &self.audio_apps {
+                    self.link
+                        .control(json!({"kind": "presenter-audio-apps", "apps": apps}));
+                }
             }
             PresenterEvent::KeyframeRequested { layer } => self.video.request_keyframe(layer),
             PresenterEvent::StopRequested => return Some(End::Ended(None)),
@@ -343,6 +368,11 @@ impl Session {
             PresenterEvent::Alert(sound) => (self.notify)(LiveStatus::Alert(sound)),
             PresenterEvent::AppAudioDisabled { exe, disabled } => {
                 self.set_app_disabled(exe, disabled)
+            }
+            PresenterEvent::AudioVariants(variants) => {
+                if let Some(audio) = &self.audio {
+                    audio.set_variants(variants);
+                }
             }
             PresenterEvent::Error(message) => {
                 return Some(End::Ended(Some(format!(
@@ -426,6 +456,7 @@ impl Session {
             clock: self.clocks[index],
             key_frame: frame.keyframe,
             layer: if self.simulcast { index as u8 } else { 0 },
+            variant: 0,
             payload: &frame.data,
         }));
         None
@@ -437,16 +468,23 @@ impl Session {
                 if self.audio_paused {
                     return;
                 }
-                self.audio_clock += 1;
+                let variant = usize::from(packet.variant).min(VARIANT_SLOTS - 1);
+                self.audio_clocks[variant] += 1;
                 self.link.media(encode(&Frame {
                     slot: self.slot,
                     kind: FrameType::Audio,
                     timestamp: packet.time_ms,
-                    clock: self.audio_clock,
+                    clock: self.audio_clocks[variant],
                     key_frame: false,
                     layer: 0,
+                    variant: variant as u8,
                     payload: &packet.data,
                 }));
+            }
+            AudioOutput::Apps(apps) => {
+                self.link
+                    .control(json!({"kind": "presenter-audio-apps", "apps": apps}));
+                self.audio_apps = Some(apps);
             }
             AudioOutput::Status(status) => {
                 self.link

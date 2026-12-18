@@ -1,5 +1,7 @@
-//! A live's sound: every app except the ones left out, mixed by the bundled audio-helper
-//! (the same one the current app ships), stamped on the video's clock and encoded to Opus.
+//! A live's sound: every app except the ones left out, captured by the bundled
+//! audio-helper (the same one the current app ships), stamped on the video's clock and
+//! encoded to Opus. The helper hands each app's sound apart, so besides the full mix the
+//! live makes the mixes viewers asked for without some apps (`mixes`).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::CommandExt;
@@ -14,13 +16,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::clock::{now_100ns, to_ms};
+use super::mixes::{Mixes, read_record};
 use super::quality::AudioPreset;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: u32 = 2;
 /// The helper writes 10 ms blocks of interleaved f32 stereo.
 pub(super) const BLOCK_FRAMES: usize = 480;
-const BLOCK_BYTES: usize = BLOCK_FRAMES * CHANNELS as usize * 4;
 /// Opus packets of 20 ms: two blocks.
 const PACKET_SAMPLES: usize = BLOCK_FRAMES * 2 * CHANNELS as usize;
 const MAX_PACKET_BYTES: usize = 4000;
@@ -46,12 +48,16 @@ pub struct AudioApp {
 pub struct EncodedAudio {
     pub data: Vec<u8>,
     pub time_ms: f64,
+    /// Which mix it is (AudioVariant): 0 has every app.
+    pub variant: u8,
 }
 
 pub enum AudioOutput {
     Packet(EncodedAudio),
     /// Which apps the helper captures, for admins (`presenter-audio-status`).
     Status(Value),
+    /// The apps in the sound now, which viewers may mute (`presenter-audio-apps`).
+    Apps(Vec<String>),
     /// The helper stopped on its own.
     Ended,
 }
@@ -206,10 +212,14 @@ impl Timeline {
     }
 }
 
+/// The mixes the relay asked for, handed to the encoding thread: (variant id, muted exes).
+type VariantRequest = Arc<Mutex<Option<Vec<(u8, Vec<String>)>>>>;
+
 /// The running helper; dropping it stops the sound.
 pub struct AppAudio {
     child: Arc<Mutex<Child>>,
     stdin: Option<ChildStdin>,
+    variants: VariantRequest,
 }
 
 impl AppAudio {
@@ -219,9 +229,10 @@ impl AppAudio {
         preset: &AudioPreset,
         out: Sender<AudioOutput>,
     ) -> Result<Self> {
-        let packer = Packer::new(opus_encoder(preset)?, HELPER_LATENCY_MS);
+        let mixes = Mixes::new(*preset, HELPER_LATENCY_MS)?;
         let mut arguments = vec![
             "capture".to_owned(),
+            "--split".to_owned(),
             "--exclude-pid".to_owned(),
             std::process::id().to_string(),
         ];
@@ -256,13 +267,23 @@ impl AppAudio {
                     }
                 }
             })?;
+        let variants = VariantRequest::default();
+        let requested = Arc::clone(&variants);
         std::thread::Builder::new()
             .name("live-audio".into())
-            .spawn(move || encode_blocks(stdout, packer, &out))?;
+            .spawn(move || encode_records(stdout, mixes, &requested, &out))?;
         Ok(Self {
             child: Arc::new(Mutex::new(child)),
             stdin,
+            variants,
         })
+    }
+
+    /// The mixes viewers need now besides the full one (the relay's `audio-variants`).
+    pub fn set_variants(&self, variants: Vec<(u8, Vec<String>)>) {
+        if let Ok(mut request) = self.variants.lock() {
+            *request = Some(variants);
+        }
     }
 
     /// Takes these apps out of the mix (an admin's set-app-audio-disabled).
@@ -296,22 +317,26 @@ impl Drop for AppAudio {
     }
 }
 
-fn encode_blocks(mut stdout: impl Read, mut packer: Packer, out: &Sender<AudioOutput>) {
-    let mut block = vec![0u8; BLOCK_BYTES];
-    let mut samples = Vec::with_capacity(BLOCK_FRAMES * CHANNELS as usize);
-    while stdout.read_exact(&mut block).is_ok() {
-        samples.clear();
-        samples.extend(
-            block
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|bytes| f32::from_le_bytes(*bytes)),
-        );
-        if let Some(packet) = packer.block(&samples)
-            && out.send(AudioOutput::Packet(packet)).is_err()
-        {
-            return;
+fn encode_records(
+    stdout: impl Read,
+    mut mixes: Mixes,
+    requested: &VariantRequest,
+    out: &Sender<AudioOutput>,
+) {
+    let mut stdout = std::io::BufReader::new(stdout);
+    while let Ok(blocks) = read_record(&mut stdout) {
+        if let Some(variants) = requested.lock().ok().and_then(|mut request| request.take()) {
+            mixes.set_variants(&variants);
+        }
+        let (packets, apps) = mixes.block(&blocks);
+        let outputs = apps
+            .map(AudioOutput::Apps)
+            .into_iter()
+            .chain(packets.into_iter().map(AudioOutput::Packet));
+        for output in outputs {
+            if out.send(output).is_err() {
+                return;
+            }
         }
     }
     let _ = out.send(AudioOutput::Ended);
@@ -372,6 +397,7 @@ impl Packer {
         encoded.ok().map(|size| EncodedAudio {
             data: self.packet[..size].to_vec(),
             time_ms: self.packet_time,
+            variant: 0,
         })
     }
 }

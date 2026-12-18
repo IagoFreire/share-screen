@@ -44,11 +44,32 @@ pub enum PresenterEvent {
         exe: String,
         disabled: bool,
     },
+    /// The mixes viewers need now besides the full one: (variant id, muted exes, lower case).
+    AudioVariants(Vec<(u8, Vec<String>)>),
     /// An `uplink-probe` came back.
     ProbeAnswered(u64),
     /// The relay ended it ("A transmissão foi encerrada: …").
     Error(String),
     Dropped,
+}
+
+/// `audio-variants`' list, ids kept to 1..=31 (what the frame's flags carry).
+fn audio_variants(message: &Value) -> Option<Vec<(u8, Vec<String>)>> {
+    Some(
+        message["variants"]
+            .as_array()?
+            .iter()
+            .filter_map(|variant| {
+                let id = u8::try_from(variant["id"].as_u64()?).ok()?;
+                let muted = variant["muted"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|exe| exe.as_str().map(str::to_lowercase))
+                    .collect();
+                (1..=31).contains(&id).then_some((id, muted))
+            })
+            .collect(),
+    )
 }
 
 fn count(message: &Value, key: &str) -> u32 {
@@ -82,6 +103,7 @@ pub fn interpret(message: &Value) -> Option<PresenterEvent> {
             exe: message["exe"].as_str()?.into(),
             disabled: message["disabled"].as_bool()?,
         },
+        "audio-variants" => PresenterEvent::AudioVariants(audio_variants(message)?),
         "uplink-probe-ack" => PresenterEvent::ProbeAnswered(message["id"].as_u64()?),
         "error" => PresenterEvent::Error(message["message"].as_str().unwrap_or_default().into()),
         _ => return None,
@@ -291,6 +313,15 @@ mod tests {
                 exe: "spotify.exe".into(),
                 disabled: true
             })
+        );
+        assert_eq!(
+            interpret(&json!({"kind": "audio-variants", "variants": [
+                {"id": 1, "muted": ["Spotify.exe"]}, {"id": 40, "muted": []}
+            ]})),
+            Some(PresenterEvent::AudioVariants(vec![(
+                1,
+                vec!["spotify.exe".into()]
+            )]))
         );
         assert_eq!(
             interpret(&json!({"kind": "error", "message": "x"})),

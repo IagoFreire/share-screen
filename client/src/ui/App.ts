@@ -36,6 +36,7 @@ import {
 import { BROADCASTS_PANEL_HTML, createBroadcastsPanel, syncBroadcastsButton } from "./broadcastsPanel.js";
 import { createQualityMenu, type QualityChoice } from "./qualityMenu.js";
 import { createAppAudioControl } from "./appAudioControl.js";
+import { browserMutedApps, createMutedAppsControl } from "./mutedAppsControl.js";
 import { attachAlertMenu } from "./alertMenu.js";
 import { createGainControl } from "./gainControl.js";
 import { createViewersMenu } from "./viewersMenu.js";
@@ -252,6 +253,24 @@ export function mountApp(options: MountAppOptions): void {
   const updateAppAudioControl = () =>
     appAudioControl.update({ visible: isAdmin && hasPresenter() && !isWatchingSelf(), status: captureStatus });
 
+  // Anyone: mute an app of the live only for yourself (see mutedAppsControl.ts).
+  const mutedApps = browserMutedApps();
+  const sendMutedApps = () => wsClient.sendControl({ kind: "set-muted-apps", exes: mutedApps.list() });
+  const mutedAppsControl = createMutedAppsControl((exe, muted) => {
+    mutedApps.set(exe, muted);
+    sendMutedApps();
+    render();
+  });
+  gainControl.element.before(mutedAppsControl.element);
+  const updateMutedAppsControl = () => {
+    const apps = currentStream()?.audioApps;
+    mutedAppsControl.update({
+      visible: hasPresenter() && !isWatchingSelf() && apps !== undefined,
+      apps: apps ?? [],
+      muted: mutedApps.list(),
+    });
+  };
+
   // Who is in the room, beside the count it names. Lazy like the broadcast list.
   const viewersMenu = createViewersMenu({
     requestList: () => wsClient.sendControl({ kind: "request-viewers" }),
@@ -265,6 +284,7 @@ export function mountApp(options: MountAppOptions): void {
     // Your own broadcast is never played back to you, so there's nothing to hear louder.
     gainControl.update({ visible: isAdmin && hasPresenter() && !isWatchingSelf(), gain: currentStream()?.gain });
     updateAppAudioControl();
+    updateMutedAppsControl();
     audioDecodePipeline?.setStreamGain(currentStream()?.gain ?? 1);
     const presenting = isPresenting();
 
@@ -450,6 +470,8 @@ export function mountApp(options: MountAppOptions): void {
         // The server always starts a fresh connection with video enabled -- tell it
         // about a still-active local preference carried over from before this (re)join.
         if (videoDisabled) wsClient.sendControl({ kind: "set-video-enabled", enabled: false });
+        // And the apps this viewer muted, so the new connection gets the right mix.
+        if (mutedApps.list().length > 0) sendMutedApps();
         // Same for a fixed quality choice: a fresh connection starts on "auto".
         currentLayer = 0;
         if (layerChoice !== "auto") wsClient.sendControl({ kind: "select-layer", layer: layerChoice });

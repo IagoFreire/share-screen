@@ -8,6 +8,7 @@ mod clock;
 mod color;
 mod extras;
 pub(crate) mod h264;
+pub mod muted;
 mod receiver;
 mod video;
 pub mod watch;
@@ -26,6 +27,7 @@ use audio::{AudioFeeder, AudioPipeline};
 use clock::{MediaClock, mono_us};
 use extras::Extras;
 pub use extras::HiddenWatch;
+use muted::MutedApps;
 use receiver::{Media, Receiver};
 use video::{Chunk, Hooks, VideoFeeder, VideoPipeline};
 use watch::{IdleButton, Watch, request_keyframe};
@@ -157,6 +159,7 @@ impl Player {
         control: ControlSender,
         router: Arc<MediaRouter>,
         hidden: HiddenWatch,
+        muted: MutedApps,
     ) -> Self {
         let clock = Arc::new(MediaClock::default());
         let control_for_router = control.clone();
@@ -179,7 +182,7 @@ impl Player {
             volume: 1.0,
             volume_before_mute: 1.0,
             live_cooldown_until: None,
-            extras: Extras::new(hidden),
+            extras: Extras::new(hidden, muted),
         }
     }
 

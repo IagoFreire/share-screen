@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import type { AppAudioStatus, AudioParams, LayerInfo, StreamInfo } from "@screenshare-bot/shared";
+import type { AppAudioStatus, AudioParams, AudioVariant, LayerInfo, StreamInfo } from "@screenshare-bot/shared";
 import { MAX_PRESENTERS_PER_ROOM } from "@screenshare-bot/shared";
 import type { Audience, PresenterAudience } from "./audience.js";
 
@@ -23,6 +23,12 @@ interface PresenterSlot {
   gain: number;
   /** What the presenter's per-app audio captures, for admins; null until it says. */
   audioStatus: AppAudioStatus | null;
+  /** Whether it makes mixes without the apps viewers muted (see AudioVariant). */
+  audioVariants: boolean;
+  /** The apps in its sound now, which viewers may mute (StreamInfo.audioApps). */
+  audioApps: string[];
+  /** The mixes it was last told to make, besides variant 0. */
+  variants: AudioVariant[];
 }
 
 /**
@@ -71,7 +77,23 @@ export class Room {
         ...(presenter.layers ? { layers: presenter.layers } : {}),
         ...(this.isPaused(slot) ? { paused: true } : {}),
         ...(presenter.gain !== 1 ? { gain: presenter.gain } : {}),
+        ...(presenter.audioVariants ? { audioApps: presenter.audioApps } : {}),
       }));
+  }
+
+  /** Records the apps in the broadcast's sound. Returns false when nothing changed. */
+  setAudioApps(slot: number, audioApps: string[]): boolean {
+    const presenter = this.presenters.get(slot);
+    if (!presenter?.audioVariants) return false;
+    if (presenter.audioApps.join(",") === audioApps.join(",")) return false;
+    this.presenters.set(slot, { ...presenter, audioApps: [...audioApps] });
+    return true;
+  }
+
+  /** Records the mixes the presenter was told to make. */
+  setVariants(slot: number, variants: AudioVariant[]): void {
+    const presenter = this.presenters.get(slot);
+    if (presenter) this.presenters.set(slot, { ...presenter, variants });
   }
 
   /** Records the presenter's per-app capture status (see presenter-audio-status). */
@@ -155,10 +177,23 @@ export class Room {
     presenterId: string | null,
     audioParams: AudioParams | null,
     layers?: LayerInfo[],
+    audioVariants = false,
   ): number | null {
     // The audience starts unknown either way: a re-registered presenter restarts its
     // encoders, so it has to be told again whether anyone is watching.
-    const fresh = { ws, presenterId, audioParams, layers, audience: null, layersInUse: null, gain: 1, audioStatus: null };
+    const fresh = {
+      ws,
+      presenterId,
+      audioParams,
+      layers,
+      audience: null,
+      layersInUse: null,
+      gain: 1,
+      audioStatus: null,
+      audioVariants: audioVariants && audioParams !== null,
+      audioApps: [],
+      variants: [],
+    };
     const existing = this.slotOf(ws);
     if (existing !== null) {
       this.presenters.set(existing, fresh);

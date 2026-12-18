@@ -31,6 +31,15 @@ describe("frame encoding", () => {
     expect(decoded.keyFrame).toBe(true);
   });
 
+  it("carries an audio frame's mix variant", () => {
+    const decoded = decodeFrame(
+      encodeFrame({ slot: 0, type: FrameType.Audio, timestamp: 1, clock: 1, variant: 8 }, new Uint8Array([1])),
+    );
+    expect(decoded.variant).toBe(8);
+    expect(decoded.layer).toBe(0);
+    expect(decoded.keyFrame).toBe(false);
+  });
+
   it("reads frames from single-layer senders as layer 0", () => {
     const decoded = decodeFrame(encodeFrame({ slot: 1, type: FrameType.Video, timestamp: 1, clock: 1 }, new Uint8Array([0])));
     expect(decoded.layer).toBe(0);

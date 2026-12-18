@@ -36,6 +36,7 @@ use crate::desktop::{install, toast};
 use crate::lol::bridge::{self, BridgeConfig, BridgeHandle, Control};
 use crate::paths::Paths;
 use crate::place::{self, LivePlace, PlaceInput, PlaceKind, VoiceRoomSeat};
+use crate::player::muted::MutedApps;
 use crate::player::{HiddenWatch, MediaRouter, Player};
 use crate::relay::ActiveBroadcast;
 use crate::relay::room::{self, Endpoints, RoomConnection, RoomEvent, RoomTarget};
@@ -166,6 +167,8 @@ pub struct JanjaApp {
     maximized_before_fullscreen: bool,
     /// An admin's "assistir oculto", remembered between runs.
     hidden: HiddenWatch,
+    /// The apps muted for this viewer only ("Sons"), remembered between runs.
+    muted_apps: MutedApps,
     /// Waiting for the browser; sending on it (or dropping it) gives up.
     discord_cancel: Option<oneshot::Sender<()>>,
     /// Later launches of the app (`second-instance`).
@@ -206,6 +209,7 @@ impl JanjaApp {
         theme::apply(&cc.egui_ctx);
         let store = SessionStore::new(paths.session.clone());
         let hidden_watch = HiddenWatch::load(paths.player_settings.clone());
+        let muted_apps = MutedApps::load(paths.muted_apps.clone());
         let (sender, receiver) = mpsc::channel();
         let events = Events {
             sender,
@@ -255,6 +259,7 @@ impl JanjaApp {
             fullscreen: false,
             maximized_before_fullscreen: false,
             hidden: hidden_watch,
+            muted_apps,
             discord_cancel: None,
             launches,
             tray,
@@ -467,6 +472,7 @@ impl JanjaApp {
                 connection.control(),
                 router,
                 self.hidden.clone(),
+                self.muted_apps.clone(),
             ));
             session.room = Some(connection);
             session.player_room = Some(place.room_id.clone());

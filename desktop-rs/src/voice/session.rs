@@ -366,6 +366,7 @@ impl VoiceSession {
                 clock,
                 key_frame: false,
                 layer: 0,
+                variant: 0,
                 payload: &packet,
             });
             let _ = commands.send(Command::Audio(bytes));

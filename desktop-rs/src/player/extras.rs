@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::Player;
 use super::admin::{self, AppAudioRow, QualityChoice, StatsInput, ViewerEntry};
+use super::muted::{self, MutedAppRow, MutedApps};
 use super::video::Counters;
 use crate::relay::room::RoomEvent;
 use crate::relay::{AppAudioStatus, LayerInfo, RoomViewer};
@@ -80,6 +81,8 @@ pub struct Extras {
     gain_dragging: Option<u32>,
     gain_sent: Option<Instant>,
     hidden: HiddenWatch,
+    /// The apps muted for this viewer only ("Sons").
+    muted: MutedApps,
     stats: Option<StatsPanel>,
 }
 
@@ -90,7 +93,7 @@ struct StatsPanel {
 }
 
 impl Extras {
-    pub fn new(hidden: HiddenWatch) -> Self {
+    pub fn new(hidden: HiddenWatch, muted: MutedApps) -> Self {
         Self {
             layer_choice: QualityChoice::Auto,
             current_layer: 0,
@@ -102,6 +105,7 @@ impl Extras {
             gain_dragging: None,
             gain_sent: None,
             hidden,
+            muted,
             stats: None,
         }
     }
@@ -121,10 +125,15 @@ impl Player {
             RoomEvent::Joined { .. } => {
                 // A fresh connection starts on "auto"; a fixed choice is asked for again.
                 self.extras.current_layer = 0;
-                match self.extras.layer_choice {
+                let mut messages = match self.extras.layer_choice {
                     QualityChoice::Auto => Vec::new(),
                     choice => vec![json!({"kind": "select-layer", "layer": choice.wire()})],
+                };
+                // And the apps muted here, so the new connection gets the right mix.
+                if !self.extras.muted.list().is_empty() {
+                    messages.push(self.extras.muted.message());
                 }
+                messages
             }
             RoomEvent::LayerChanged(layer) => {
                 self.extras.current_layer = *layer;
@@ -282,6 +291,22 @@ impl Player {
             "exe": exe,
             "disabled": disabled,
         }));
+    }
+
+    // --- Sons (everyone) ---
+
+    /// The watched live's apps, when it lets viewers mute them (never your own live).
+    pub fn muted_app_rows(&self) -> Option<Vec<MutedAppRow>> {
+        if self.watch.is_self() {
+            return None;
+        }
+        let apps = self.watch.current()?.audio_apps.as_deref()?;
+        Some(muted::muted_app_rows(apps, &self.extras.muted.list()))
+    }
+
+    pub fn set_app_muted(&mut self, exe: &str, mute: bool) {
+        self.extras.muted.set(exe, mute);
+        self.control.send(self.extras.muted.message());
     }
 
     // --- Na sala ---

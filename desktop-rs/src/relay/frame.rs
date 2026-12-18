@@ -8,6 +8,8 @@ pub const FRAME_HEADER_BYTES: usize = 15;
 const FLAG_KEYFRAME: u8 = 0b0000_0001;
 const LAYER_SHIFT: u8 = 1;
 const LAYER_MASK: u8 = 0b0000_0110;
+const VARIANT_SHIFT: u8 = 3;
+const VARIANT_MASK: u8 = 0b1111_1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameType {
@@ -47,6 +49,8 @@ pub struct Frame<'a> {
     pub key_frame: bool,
     /// Simulcast layer, 0 (best) to 3.
     pub layer: u8,
+    /// An audio frame's mix variant (AudioVariant): 0 has every app.
+    pub variant: u8,
     pub payload: &'a [u8],
 }
 
@@ -57,7 +61,10 @@ pub fn encode(frame: &Frame<'_>) -> Vec<u8> {
     bytes.extend_from_slice(&frame.timestamp.to_le_bytes());
     bytes.extend_from_slice(&frame.clock.to_le_bytes());
     let key = if frame.key_frame { FLAG_KEYFRAME } else { 0 };
-    bytes.push(key | ((frame.layer << LAYER_SHIFT) & LAYER_MASK));
+    bytes.push(
+        key | ((frame.layer << LAYER_SHIFT) & LAYER_MASK)
+            | ((frame.variant << VARIANT_SHIFT) & VARIANT_MASK),
+    );
     bytes.extend_from_slice(frame.payload);
     bytes
 }
@@ -77,6 +84,7 @@ pub fn decode(bytes: &[u8]) -> Option<Frame<'_>> {
         clock,
         key_frame: flags & FLAG_KEYFRAME != 0,
         layer: (flags & LAYER_MASK) >> LAYER_SHIFT,
+        variant: (flags & VARIANT_MASK) >> VARIANT_SHIFT,
         payload: &bytes[FRAME_HEADER_BYTES..],
     })
 }
@@ -91,6 +99,7 @@ pub fn encode_control(slot: u8, message: &Value, now_ms: f64) -> Vec<u8> {
         clock: 0,
         key_frame: false,
         layer: 0,
+        variant: 0,
         payload: payload.as_bytes(),
     })
 }
@@ -118,10 +127,28 @@ mod tests {
             clock: 42,
             key_frame: true,
             layer: 3,
+            variant: 0,
             payload: &[9, 8, 7],
         };
         let bytes = encode(&frame);
         assert_eq!(bytes.len(), FRAME_HEADER_BYTES + 3);
+        assert_eq!(decode(&bytes), Some(frame));
+    }
+
+    #[test]
+    fn carries_an_audio_frames_mix_variant() {
+        let frame = Frame {
+            slot: 0,
+            kind: FrameType::Audio,
+            timestamp: 1.0,
+            clock: 1,
+            key_frame: false,
+            layer: 0,
+            variant: 8,
+            payload: &[1],
+        };
+        let bytes = encode(&frame);
+        assert_eq!(bytes[14], 8 << 3);
         assert_eq!(decode(&bytes), Some(frame));
     }
 
@@ -149,6 +176,7 @@ mod tests {
             clock: 0,
             key_frame: false,
             layer: 0,
+            variant: 0,
             payload: b"{}",
         });
         assert_eq!(decode_control(&audio), None);

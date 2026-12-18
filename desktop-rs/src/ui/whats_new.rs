@@ -23,8 +23,9 @@ const NOTES: &[Notes] = &[
     Notes {
         version: "1.0.3",
         title: "Novidades da Janja 1.0.3",
-        intro: "Correções desde a 1.0:",
+        intro: "O que mudou desde a 1.0:",
         items: &[
+            "Assistindo uma live, o botão Sons silencia um app (o Spotify de quem transmite, por exemplo) só pra você; os outros continuam ouvindo.",
             "No Windows 10, a borda amarela não aparece mais na live, nem transmitindo a tela, nem uma janela.",
             "A tela cheia ocupa a tela toda, sem a faixa preta embaixo, e volta ao tamanho certo ao sair.",
         ],

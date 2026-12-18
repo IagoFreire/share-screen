@@ -56,6 +56,10 @@ pub struct StreamInfo {
     pub gain: Option<f32>,
     /// Simulcast versions on offer; absent for single-version senders (the browser tab).
     pub layers: Option<Vec<LayerInfo>>,
+    /// The apps in a desktop live's sound, which each viewer may mute for themself;
+    /// absent when the presenter can't make mixes without them.
+    #[serde(default)]
+    pub audio_apps: Option<Vec<String>>,
 }
 
 /// One simulcast version of a broadcast; layer 0 is the best (`LayerInfo`).

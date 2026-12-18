@@ -330,6 +330,7 @@ mod tests {
             paused: false,
             gain: None,
             layers: None,
+            audio_apps: None,
         }
     }
 

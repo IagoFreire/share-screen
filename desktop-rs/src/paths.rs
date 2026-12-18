@@ -17,6 +17,8 @@ pub struct Paths {
     pub lol_history: PathBuf,
     /// `{"hidden": bool}`: an admin's "assistir oculto".
     pub player_settings: PathBuf,
+    /// `{"muted": [exe]}`: the apps this viewer muted for themself ("Sons").
+    pub muted_apps: PathBuf,
     /// The Transmitir dialog's choices (`broadcast::choice::Choice`).
     pub broadcast_settings: PathBuf,
     /// Microphone, sensitivity, devices and each person's volume (`voice::prefs`).
@@ -40,6 +42,7 @@ impl Paths {
             lol_settings: folder.join("lol.json"),
             lol_history: folder.join("lol-history.json"),
             player_settings: folder.join("player.json"),
+            muted_apps: folder.join("muted-apps.json"),
             broadcast_settings: folder.join("broadcast.json"),
             voice_settings: folder.join("voice.json"),
             vote_memory: folder.join("vote.json"),

@@ -27,6 +27,14 @@ import { createAutoLayer, type AutoLayer } from "./autoLayer.js";
 import { presenterAudience, videoLayersInUse } from "./audience.js";
 import { createKeyframeThrottle } from "./keyframeThrottle.js";
 import { isAppExeName, sanitizeAudioStatus } from "./audioStatus.js";
+import {
+  effectiveMuted,
+  planVariants,
+  sameVariants,
+  sanitizeAudioApps,
+  sanitizeMutedApps,
+  variantFor,
+} from "./audioVariants.js";
 import { countSpectators, listRoomPeople } from "./viewerList.js";
 import { canPresentIn, specialRoomAccess } from "./roomAccess.js";
 import { openTransmitInDesktop, voiceRoomLives } from "../voice/voiceServer.js";
@@ -106,6 +114,10 @@ interface ConnectionState {
   /** The automatic choice for the watched broadcast, rebuilt when its layer count changes. */
   autoLayer: AutoLayer | null;
   autoLayerCount: number;
+  /** Apps this viewer doesn't want to hear, lower case (set-muted-apps); kept across broadcasts. */
+  mutedApps: string[];
+  /** The mix variant of the watched broadcast this viewer receives (AudioVariant); 0 = every app. */
+  audioVariant: number;
 }
 
 const connectionState = new WeakMap<WebSocket, ConnectionState>();
@@ -128,6 +140,8 @@ function getState(ws: WebSocket): ConnectionState {
       layerChoice: "auto",
       autoLayer: null,
       autoLayerCount: 0,
+      mutedApps: [],
+      audioVariant: 0,
     };
     connectionState.set(ws, state);
   }
@@ -320,8 +334,28 @@ function syncAudiences(room: Room): boolean {
       const inUse = videoLayersInUse(watching, slot, presenterId);
       if (room.setLayersInUse(slot, inUse) && presenter) send(presenter.ws, { kind: "layers-in-use", layers: inUse });
     }
+
+    syncAudioVariants(room, slot, viewers);
   }
   return pausedChanged;
+}
+
+/**
+ * Per-viewer app muting: the mixes the viewers of `slot` need, told to its presenter
+ * when they change, and which one each viewer receives (see AudioVariant).
+ */
+function syncAudioVariants(room: Room, slot: number, viewers: ConnectionState[]): void {
+  const presenter = room.getPresenter(slot);
+  if (!presenter?.audioVariants) return;
+  const watching = viewers.filter((viewer) => viewer.selectedSlot === slot);
+  const sets = watching.map((viewer) => effectiveMuted(viewer.mutedApps, presenter.audioApps));
+  const variants = planVariants(presenter.variants, sets);
+  watching.forEach((viewer, index) => {
+    viewer.audioVariant = variantFor(variants, sets[index]);
+  });
+  if (sameVariants(variants, presenter.variants)) return;
+  room.setVariants(slot, variants);
+  send(presenter.ws, { kind: "audio-variants", variants });
 }
 
 /** syncAudiences, then the new stream list when a broadcast paused or resumed. */
@@ -421,12 +455,16 @@ export function handleMessage(ws: WebSocket, data: Uint8Array): void {
   const outgoing = encodeFrame({ ...frame, slot }, payload);
   const now = Date.now();
   let layersMoved = false;
+  const makesVariants = room.getPresenter(slot)?.audioVariants === true;
+  const frameVariant = frame.variant ?? 0;
 
   room.forEachViewer((viewer) => {
     const viewerState = getState(viewer);
     if (viewerState.isPaused) return; // watching via another tab right now
     if (viewerState.selectedSlot !== slot) return; // watching a different broadcast
 
+    // Each viewer hears one mix: without the apps they muted, or every app.
+    if (!isVideo && frameVariant !== (makesVariants ? viewerState.audioVariant : 0)) return;
     if (isVideo) {
       if (viewerState.videoDisabled) return; // chose audio-only
       // Simulcast: exactly one version per viewer, so egress stays "viewers x one layer".
@@ -600,7 +638,13 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
       }
 
       const presenterId = state.isVerified ? state.userId : message.presenterId;
-      const slot = room.allocateSlot(ws, presenterId, message.audio, validLayers(message.layers));
+      const slot = room.allocateSlot(
+        ws,
+        presenterId,
+        message.audio,
+        validLayers(message.layers),
+        message.audioVariants === true,
+      );
       if (slot === null) {
         send(ws, { kind: "error", message: "Room already has the maximum number of broadcasts." });
         return;
@@ -730,6 +774,28 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
       if (!room || !status) return;
       room.setAudioStatus(state.presenterSlot, status);
       sendAudioStatusToAdmins(room, state.presenterSlot);
+      return;
+    }
+
+    // Anyone: the apps this viewer doesn't want to hear, for their own sound only. Kept
+    // before joining too, so a reconnect sends it first and hears the right mix at once.
+    case "set-muted-apps": {
+      const muted = sanitizeMutedApps(message.exes);
+      if (!muted) return;
+      state.mutedApps = muted;
+      const room = state.roomId ? roomManager.getRoom(state.roomId) : undefined;
+      if (room) syncAudiences(room);
+      return;
+    }
+
+    // A presenter making per-viewer mixes: the apps in its sound now, which viewers see.
+    case "presenter-audio-apps": {
+      if (!state.roomId || state.presenterSlot === null) return;
+      const room = roomManager.getRoom(state.roomId);
+      const apps = sanitizeAudioApps(message.apps);
+      if (!room || !apps || !room.setAudioApps(state.presenterSlot, apps)) return;
+      syncAudiences(room);
+      broadcastStreams(room);
       return;
     }
 

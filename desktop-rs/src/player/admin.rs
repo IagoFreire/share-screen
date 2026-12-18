@@ -106,7 +106,7 @@ pub struct AppAudioRow {
     pub disabled: bool,
 }
 
-fn without_exe(exe: &str) -> &str {
+pub(super) fn without_exe(exe: &str) -> &str {
     let cut = exe.len().saturating_sub(4);
     match exe.get(cut..) {
         Some(tail) if tail.eq_ignore_ascii_case(".exe") => &exe[..cut],
@@ -421,6 +421,7 @@ mod tests {
             paused: false,
             gain: None,
             layers: None,
+            audio_apps: None,
         }
     }
 
