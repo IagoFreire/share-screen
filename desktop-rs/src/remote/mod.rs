@@ -3,6 +3,7 @@
 
 pub mod area;
 pub mod capture;
+pub mod consent;
 pub mod event;
 pub mod gate;
 pub mod injector;

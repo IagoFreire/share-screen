@@ -25,6 +25,7 @@ use crate::relay::frame::{Frame, FrameType, encode};
 use crate::relay::presenter::{Joining, PresenterEvent, PresenterLink, open};
 use crate::remote::area::ScreenRect;
 use crate::remote::injector::{Area, Injector};
+use crate::remote::consent::Consent;
 use crate::remote::panic_key::{self, PanicKey};
 use crate::remote::ControlState;
 
@@ -130,6 +131,7 @@ struct Remote {
     injector: Injector,
     controller: Option<String>,
     panic_key: Option<PanicKey>,
+    consent: Consent,
     /// For Ctrl+Alt+Esc, which arrives on the hook's thread.
     inbox: Sender<Input>,
 }
@@ -211,6 +213,7 @@ impl Live {
                 injector: Injector::start(area),
                 controller: None,
                 panic_key: None,
+                consent: Consent::default(),
                 inbox: input.clone(),
             },
         };
@@ -363,14 +366,25 @@ impl Session {
     }
 
     fn remote_state(&mut self, state: ControlState, user_id: String) {
+        if state == ControlState::Active && !self.remote.consent.permits(&user_id) {
+            // Not who this presenter allowed here: refuse it, whatever the relay says.
+            self.stop_remote();
+            self.link.control(json!({"kind": "release-remote-control"}));
+            return;
+        }
         if state == ControlState::Active {
             self.remote.injector.activate(&user_id);
             self.remote.controller = Some(user_id.clone());
             let inbox = self.remote.inbox.clone();
+            // Drop the old hook first: its Drop clears the shared callback.
+            self.remote.panic_key = None;
             self.remote.panic_key = Some(panic_key::install(move || {
                 let _ = inbox.send(Input::Remote(RemoteCommand::Release));
             }));
         } else {
+            if matches!(state, ControlState::Ended(_)) {
+                self.remote.consent.clear();
+            }
             self.stop_remote();
         }
         let area = self.remote.area;
@@ -386,9 +400,14 @@ impl Session {
 
     fn on_remote(&mut self, command: RemoteCommand) {
         match command {
-            RemoteCommand::Answer { user_id, allow } => self.link.control(json!({
-                "kind": "answer-remote-control", "userId": user_id, "allow": allow,
-            })),
+            RemoteCommand::Answer { user_id, allow } => {
+                if allow {
+                    self.remote.consent.allowed(&user_id);
+                }
+                self.link.control(json!({
+                    "kind": "answer-remote-control", "userId": user_id, "allow": allow,
+                }));
+            }
             RemoteCommand::Release => {
                 self.stop_remote();
                 self.link.control(json!({"kind": "release-remote-control"}));

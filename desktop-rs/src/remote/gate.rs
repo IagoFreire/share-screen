@@ -67,7 +67,12 @@ impl Gate {
     /// pointer event lands on screen, None when that is outside the shared area (or, for
     /// keys, when the shared window isn't the one in front).
     pub fn plan(&mut self, user_id: &str, event: &RemoteInputEvent, point: Option<(i32, i32)>, now: Instant) -> Option<Vec<Action>> {
-        if self.controller.as_deref() != Some(user_id) || !self.within_rate(now) {
+        let release = matches!(
+            event,
+            RemoteInputEvent::Button { down: false, .. } | RemoteInputEvent::Key { down: false, .. }
+        );
+        // A release never counts against the cap, so nothing stays held after a burst.
+        if self.controller.as_deref() != Some(user_id) || (!release && !self.within_rate(now)) {
             return None;
         }
         let allowed = |point: Option<(i32, i32)>, blocked: Option<ScreenRect>| {
@@ -87,7 +92,10 @@ impl Gate {
                 self.buttons.remove(held);
                 vec![Action::Button { button: *button, down: false }]
             }
-            RemoteInputEvent::Wheel { dx, dy } => vec![Action::Wheel { dx: *dx, dy: *dy }],
+            RemoteInputEvent::Wheel { dx, dy } => {
+                point?;
+                vec![Action::Wheel { dx: *dx, dy: *dy }]
+            }
             RemoteInputEvent::Key { key, down } => {
                 let vk = vk_for(key)?;
                 if *down {
@@ -211,9 +219,33 @@ mod tests {
         let mut gate = active(now);
         let wheel = RemoteInputEvent::Wheel { dx: 0.0, dy: 1.0 };
         for _ in 0..240 {
-            assert!(gate.plan("7", &wheel, None, now).is_some());
+            assert!(gate.plan("7", &wheel, Some((1, 1)), now).is_some());
         }
+        assert_eq!(gate.plan("7", &wheel, Some((1, 1)), now), None);
+        assert!(gate.plan("7", &wheel, Some((1, 1)), now + Duration::from_secs(1)).is_some());
+    }
+
+    #[test]
+    fn scrolls_only_with_the_pointer_inside_the_shared_area() {
+        let now = Instant::now();
+        let mut gate = active(now);
+        let wheel = RemoteInputEvent::Wheel { dx: 0.0, dy: 1.0 };
         assert_eq!(gate.plan("7", &wheel, None, now), None);
-        assert!(gate.plan("7", &wheel, None, now + Duration::from_secs(1)).is_some());
+        assert!(gate.plan("7", &wheel, Some((5, 5)), now).is_some());
+    }
+
+    #[test]
+    fn a_release_gets_through_even_past_the_rate_cap() {
+        let now = Instant::now();
+        let mut gate = active(now);
+        gate.plan("7", &RemoteInputEvent::Key { key: "A".into(), down: true }, None, now);
+        let wheel = RemoteInputEvent::Wheel { dx: 0.0, dy: 1.0 };
+        for _ in 0..300 {
+            gate.plan("7", &wheel, Some((1, 1)), now);
+        }
+        assert_eq!(
+            gate.plan("7", &RemoteInputEvent::Key { key: "A".into(), down: false }, None, now),
+            Some(vec![Action::Key { vk: 0x41, down: false }])
+        );
     }
 }

@@ -122,4 +122,17 @@ describe("remote control in the relay", () => {
     h.relay.onRelease("a");
     expect(h.to("presenter").at(-1)).toMatchObject({ state: "ended", reason: "released" });
   });
+
+  it("never asks the presenter about a request that is no longer the pending one", async () => {
+    const h = harness();
+    h.addViewer("a");
+    h.addViewer("b");
+    h.relay.setAvailable(SLOT, true);
+    h.relay.onRequest("a", SLOT);
+    h.relay.onRelease("a");
+    h.relay.onRequest("b", SLOT);
+    await h.flush();
+    const asked = h.to("presenter").filter((m) => m.kind === "remote-control-requested");
+    expect(asked).toEqual([{ kind: "remote-control-requested", userId: "user-b", name: "Nome de user-b" }]);
+  });
 });

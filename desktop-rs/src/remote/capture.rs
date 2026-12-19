@@ -93,7 +93,9 @@ pub fn translate(event: &Event, image: Rect, keyboard_focus: bool) -> Vec<Remote
         Event::Text(text) => text_pieces(text),
         Event::Key { key, pressed, modifiers, .. } => {
             let with_shortcut = modifiers.ctrl || modifiers.alt || modifiers.command;
-            if (types_nothing(*key) || with_shortcut) && vk_for(key.name()).is_some() {
+            // A release always goes, so a key let go after Ctrl doesn't stay held.
+            let sent = types_nothing(*key) || with_shortcut || !*pressed;
+            if sent && vk_for(key.name()).is_some() {
                 vec![RemoteInputEvent::Key { key: key.name().into(), down: *pressed }]
             } else {
                 Vec::new()
@@ -214,5 +216,14 @@ mod tests {
         assert_eq!(throttle.flush(start + Duration::from_millis(12)), None);
         assert_eq!(throttle.flush(start + Duration::from_millis(17)), Some(at(0.3)));
         assert_eq!(throttle.flush(start + Duration::from_millis(40)), None);
+    }
+
+    #[test]
+    fn always_forwards_a_key_release_so_nothing_stays_held() {
+        let release = Event::Key { key: Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+        assert_eq!(
+            translate(&release, image(), true),
+            vec![RemoteInputEvent::Key { key: "A".into(), down: false }]
+        );
     }
 }

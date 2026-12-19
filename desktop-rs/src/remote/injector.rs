@@ -16,6 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos,
     GA_ROOT, GetAncestor, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, IsIconic,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
     WindowFromPoint,
@@ -99,10 +100,20 @@ fn run(area: Area, commands: Receiver<Command>) {
 fn landing(area: Area, event: &RemoteInputEvent) -> Option<(i32, i32)> {
     let (x, y) = match event {
         RemoteInputEvent::Move { x, y } | RemoteInputEvent::Button { x, y, .. } => (*x, *y),
+        RemoteInputEvent::Wheel { .. } => return wheel_landing(area),
         _ => return keyboard_allowed(area).then_some((0, 0)),
     };
     let point = to_screen(area_rect(area)?, x, y)?;
     window_allows(area, point).then_some(point)
+}
+
+/// The wheel scrolls whatever is under the cursor: only when that spot is in the area.
+fn wheel_landing(area: Area) -> Option<(i32, i32)> {
+    let mut cursor = POINT::default();
+    // SAFETY: GetCursorPos writes one POINT into `cursor`.
+    unsafe { GetCursorPos(&mut cursor) }.ok()?;
+    let point = (cursor.x, cursor.y);
+    (area_rect(area)?.contains(point) && window_allows(area, point)).then_some(point)
 }
 
 pub fn area_rect(area: Area) -> Option<ScreenRect> {

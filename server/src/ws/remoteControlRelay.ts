@@ -63,11 +63,12 @@ export function createRemoteControlRelay<C>(ports: RemoteControlPorts<C>): Remot
       deliver(changes);
       if (!changes.some((change) => change.state === "pending")) return;
       ports.schedule(() => deliver(control.expire()), REMOTE_REQUEST_TIMEOUT_MS + 50);
+      const asked = control.pendingOn(slot);
       ports
         .resolveName(requester.userId)
         .catch(() => null)
         .then((name) => {
-          if (control.hasPending()) {
+          if (asked !== null && control.pendingOn(slot) === asked) {
             ports.send(presenter, { kind: "remote-control-requested", userId: requester.userId, name });
           }
         });

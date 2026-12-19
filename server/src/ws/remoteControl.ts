@@ -51,6 +51,8 @@ export interface RemoteControl<C> {
   expire(): RemoteControlChange<C>[];
   canForward(slot: number, from: C): boolean;
   hasPending(): boolean;
+  /** The pending request on `slot` right now, compared by identity to spot a stale one. */
+  pendingOn(slot: number): object | null;
 }
 
 export function createRemoteControl<C>(opts: { now: () => number; timeoutMs?: number }): RemoteControl<C> {
@@ -144,6 +146,11 @@ export function createRemoteControl<C>(opts: { now: () => number; timeoutMs?: nu
     canForward(slot, from) {
       const holder = slots.get(slot)?.holder;
       return holder?.phase === "active" && holder.conn === from;
+    },
+
+    pendingOn(slot) {
+      const holder = slots.get(slot)?.holder;
+      return holder?.phase === "pending" ? holder : null;
     },
 
     hasPending() {
