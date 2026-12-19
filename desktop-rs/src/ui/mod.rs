@@ -1,6 +1,7 @@
 //! The window (main.ts + desktopApp.ts): the title bar, then the login screen or the
 //! logged-in layout. Network work runs on the tokio runtime and comes back as `Event`s.
 
+mod account_menu;
 mod chrome;
 mod compress_page;
 mod compress_text;
@@ -210,6 +211,8 @@ pub struct JanjaApp {
     whats_new: Option<WhatsNew>,
     /// An update downloaded before this launch: the popup asking to install it now.
     update_offer: Option<String>,
+    /// "Histórico de atualizações", opened from the update panel.
+    history_open: bool,
     /// "Compactar vídeo": its work goes on while other pages are open.
     compress: Compressor,
     compress_open: bool,
@@ -300,6 +303,7 @@ impl JanjaApp {
             votes,
             whats_new,
             update_offer,
+            history_open: false,
             compress,
             compress_open: false,
         }
@@ -1153,8 +1157,13 @@ impl eframe::App for JanjaApp {
             pos2(update_right - update_control::BUTTON_WIDTH, bar.top()),
             pos2(update_right, bar.bottom()),
         );
-        if update_control::show(ui, update_button, &self.updater) == Some(UpdateAction::Install) {
-            self.install_update(&ctx);
+        match update_control::show(ui, update_button, &self.updater) {
+            Some(UpdateAction::Install) => self.install_update(&ctx),
+            Some(UpdateAction::History) => self.history_open = true,
+            None => {}
+        }
+        if self.history_open && whats_new::show_history(&ctx, content) {
+            self.history_open = false;
         }
         chrome::resize_edges(ui, window);
     }

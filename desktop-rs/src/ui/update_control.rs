@@ -25,7 +25,19 @@ const BOB_SECONDS: f64 = 1.2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateAction {
     Install,
+    /// "Histórico de atualizações": every version's notes.
+    History,
 }
+
+/// What was clicked in the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelClick {
+    Action,
+    History,
+}
+
+const HISTORY_LABEL: &str = "Histórico de atualizações";
+const HISTORY_HEIGHT: f32 = 28.0;
 
 pub fn describe(status: &UpdateStatus) -> String {
     match status {
@@ -117,11 +129,15 @@ pub fn show(ui: &mut Ui, button: Rect, updater: &Updater) -> Option<UpdateAction
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if pressed_outside || escape {
             open = false;
-        } else if paint_panel(&ctx, panel, &status) {
-            if ready {
-                chosen = Some(UpdateAction::Install);
-            } else {
-                updater.check();
+        } else {
+            match paint_panel(&ctx, panel, &status) {
+                Some(PanelClick::Action) if ready => chosen = Some(UpdateAction::Install),
+                Some(PanelClick::Action) => updater.check(),
+                Some(PanelClick::History) => {
+                    open = false;
+                    chosen = Some(UpdateAction::History);
+                }
+                None => {}
             }
         }
     }
@@ -151,6 +167,7 @@ fn panel_rect(ui: &Ui, button: Rect, status: &UpdateStatus) -> Rect {
     if action(status).is_some() {
         height += GAP + ACTION_HEIGHT;
     }
+    height += GAP / 2.0 + HISTORY_HEIGHT;
     let right = button.right() - 6.0;
     Rect::from_min_size(
         pos2(right - PANEL_WIDTH, button.bottom() + 6.0),
@@ -158,8 +175,8 @@ fn panel_rect(ui: &Ui, button: Rect, status: &UpdateStatus) -> Rect {
     )
 }
 
-/// Returns whether the panel's button was pressed.
-fn paint_panel(ctx: &egui::Context, rect: Rect, status: &UpdateStatus) -> bool {
+/// Returns what was clicked: the panel's button or "Histórico de atualizações".
+fn paint_panel(ctx: &egui::Context, rect: Rect, status: &UpdateStatus) -> Option<PanelClick> {
     egui::Area::new(Id::NULL.with("update-panel"))
         .order(Order::Foreground)
         .fixed_pos(rect.min)
@@ -221,44 +238,86 @@ fn paint_panel(ctx: &egui::Context, rect: Rect, status: &UpdateStatus) -> bool {
                 painter.rect_filled(fill, CornerRadius::same(3), theme::BLURPLE);
                 top += BAR_HEIGHT;
             }
-            let Some((label, enabled)) = action(status) else {
-                return false;
-            };
-            top += GAP;
-            let button =
-                Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), ACTION_HEIGHT));
-            let response = ui.interact(
-                button,
-                ui.scope_id().with("update-action"),
-                if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            );
-            let ready = matches!(status, UpdateStatus::Ready { .. });
-            let hovered = enabled && response.hovered();
-            let fill = match (ready, hovered) {
-                (true, true) => READY_HOVER,
-                (true, false) => theme::GREEN,
-                (false, true) => theme::BLURPLE_HOVER,
-                (false, false) => theme::BLURPLE,
-            };
-            let alpha = if enabled { 1.0 } else { 0.6 };
-            painter.rect_filled(button, CornerRadius::same(4), fill.gamma_multiply(alpha));
-            painter.text(
-                button.center(),
-                Align2::CENTER_CENTER,
-                label,
-                theme::font(13.0, Weight::Semibold),
-                Color32::WHITE.gamma_multiply(alpha),
-            );
-            if hovered {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            let mut clicked = None;
+            if let Some((label, enabled)) = action(status) {
+                top += GAP;
+                let button = Rect::from_min_size(
+                    pos2(inner.left(), top),
+                    vec2(inner.width(), ACTION_HEIGHT),
+                );
+                if action_button(ui, button, label, enabled, status) {
+                    clicked = Some(PanelClick::Action);
+                }
+                top += ACTION_HEIGHT;
             }
-            enabled && response.clicked()
+            top += GAP / 2.0;
+            let link =
+                Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), HISTORY_HEIGHT));
+            if history_link(ui, link) {
+                clicked = Some(PanelClick::History);
+            }
+            clicked
         })
         .inner
+}
+
+/// "Histórico de atualizações": quiet until hovered, like a menu item.
+fn history_link(ui: &Ui, rect: Rect) -> bool {
+    let response = ui
+        .interact(rect, ui.scope_id().with("update-history"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(4), theme::BG_HOVER);
+        theme::TEXT
+    } else {
+        theme::TEXT_MUTED
+    };
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        HISTORY_LABEL,
+        theme::font(13.0, Weight::Semibold),
+        color,
+    );
+    response.clicked()
+}
+
+/// The blue (green once ready) button; true when pressed.
+fn action_button(ui: &Ui, button: Rect, label: &str, enabled: bool, status: &UpdateStatus) -> bool {
+    let painter = ui.painter();
+    {
+        let response = ui.interact(
+            button,
+            ui.scope_id().with("update-action"),
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let ready = matches!(status, UpdateStatus::Ready { .. });
+        let hovered = enabled && response.hovered();
+        let fill = match (ready, hovered) {
+            (true, true) => READY_HOVER,
+            (true, false) => theme::GREEN,
+            (false, true) => theme::BLURPLE_HOVER,
+            (false, false) => theme::BLURPLE,
+        };
+        let alpha = if enabled { 1.0 } else { 0.6 };
+        painter.rect_filled(button, CornerRadius::same(4), fill.gamma_multiply(alpha));
+        painter.text(
+            button.center(),
+            Align2::CENTER_CENTER,
+            label,
+            theme::font(13.0, Weight::Semibold),
+            Color32::WHITE.gamma_multiply(alpha),
+        );
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        enabled && response.clicked()
+    }
 }
 
 #[cfg(test)]

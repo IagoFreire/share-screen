@@ -3,6 +3,7 @@
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
+use super::account_menu;
 use super::going_live::Audience;
 use super::theme::{self, Weight};
 use super::voice_rooms::{self, Lives, VoiceAction};
@@ -522,11 +523,57 @@ fn voice_label(voice: &VoiceState) -> String {
     }
 }
 
+/// What the user panel's leave button leaves: the live on screen first, else the
+/// app's voice room you sit in. A Discord channel can only be left in Discord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeaveTarget {
+    Live,
+    VoiceRoom,
+}
+
+fn leave_target(watching_live: bool, place: Option<PlaceKind>) -> Option<LeaveTarget> {
+    if watching_live {
+        Some(LeaveTarget::Live)
+    } else if place == Some(PlaceKind::VoiceRoom) {
+        Some(LeaveTarget::VoiceRoom)
+    } else {
+        None
+    }
+}
+
+/// The button's tooltip: what it does, or why there is nothing to leave.
+fn leave_tip(target: Option<LeaveTarget>, place: Option<PlaceKind>) -> &'static str {
+    match (target, place) {
+        (Some(LeaveTarget::Live), _) => "Sair da live",
+        (Some(LeaveTarget::VoiceRoom), _) => "Sair da sala de voz",
+        (None, Some(PlaceKind::Discord)) => "Para sair do canal do Discord, saia pelo Discord",
+        (None, _) => "Você não está em nenhuma live ou sala",
+    }
+}
+
+fn leave_action(target: LeaveTarget) -> ShellAction {
+    match target {
+        LeaveTarget::Live => ShellAction::Leave,
+        LeaveTarget::VoiceRoom => ShellAction::Voice(VoiceAction::Leave),
+    }
+}
+
 fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, label: &str) -> bool {
+    icon_button_enabled(ui, rect, icon, label, true)
+}
+
+fn icon_button_enabled(ui: &mut Ui, rect: Rect, icon: Icon, label: &str, enabled: bool) -> bool {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let response = ui
-        .interact(rect, ui.scope_id().with(label), Sense::click())
+        .interact(rect, ui.scope_id().with(label), sense)
         .on_hover_text(label);
-    let color = if response.hovered() {
+    let color = if !enabled {
+        theme::TEXT_DIM.gamma_multiply(0.6)
+    } else if response.hovered() {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(4), theme::BG_ACTIVE);
         theme::TEXT
@@ -539,7 +586,7 @@ fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, label: &str) -> bool {
         Rect::from_center_size(rect.center(), vec2(20.0, 20.0)),
         color,
     );
-    response.clicked()
+    enabled && response.clicked()
 }
 
 const PAUSED_TIP: &str =
@@ -579,13 +626,29 @@ fn show_user_panel(ui: &mut Ui, rect: Rect, model: &ShellModel<'_>) -> Option<Sh
     );
 
     let mut action = None;
-    let logout = Rect::from_min_size(pos2(row.right() - 32.0, row.top()), vec2(32.0, 32.0));
-    let phone = logout.translate(vec2(-32.0 - 8.0, 0.0));
+    let picture = ui
+        .interact(avatar, ui.scope_id().with("account"), Sense::click())
+        .on_hover_text("Sua conta")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if picture.clicked() {
+        account_menu::toggle(ui.ctx());
+    }
+    if account_menu::show(ui.ctx(), avatar, user) {
+        action = Some(ShellAction::Logout);
+    }
+
+    let leave = Rect::from_min_size(pos2(row.right() - 32.0, row.top()), vec2(32.0, 32.0));
+    let phone = leave.translate(vec2(-32.0 - 8.0, 0.0));
     if icon_button(ui, phone, Icon::Phone, "Conectar celular") {
         action = Some(ShellAction::ConnectPhone);
     }
-    if icon_button(ui, logout, Icon::Logout, "Sair da conta") {
-        action = Some(ShellAction::Logout);
+    let place_kind = model.place.map(|place| place.kind);
+    let target = leave_target(model.watched_name.is_some(), place_kind);
+    let tip = leave_tip(target, place_kind);
+    if icon_button_enabled(ui, leave, Icon::Leave, tip, target.is_some())
+        && let Some(target) = target
+    {
+        action = Some(leave_action(target));
     }
 
     let text_left = avatar.right() + 8.0;
@@ -926,4 +989,52 @@ fn empty_state(ui: &Ui, stage: Rect, title: &str, text: &str) {
         width,
         20.0,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_a_live_on_screen_comes_first() {
+        let target = leave_target(true, Some(PlaceKind::VoiceRoom));
+        assert_eq!(target, Some(LeaveTarget::Live));
+        assert!(matches!(
+            leave_action(LeaveTarget::Live),
+            ShellAction::Leave
+        ));
+        assert_eq!(
+            leave_tip(target, Some(PlaceKind::VoiceRoom)),
+            "Sair da live"
+        );
+    }
+
+    #[test]
+    fn otherwise_it_leaves_the_voice_room() {
+        let target = leave_target(false, Some(PlaceKind::VoiceRoom));
+        assert_eq!(target, Some(LeaveTarget::VoiceRoom));
+        assert!(matches!(
+            leave_action(LeaveTarget::VoiceRoom),
+            ShellAction::Voice(VoiceAction::Leave)
+        ));
+        assert_eq!(
+            leave_tip(target, Some(PlaceKind::VoiceRoom)),
+            "Sair da sala de voz"
+        );
+    }
+
+    #[test]
+    fn a_discord_channel_or_nowhere_has_nothing_to_leave_here() {
+        assert_eq!(leave_target(false, Some(PlaceKind::Discord)), None);
+        assert_eq!(leave_target(false, Some(PlaceKind::Lobby)), None);
+        assert_eq!(leave_target(false, None), None);
+        assert_eq!(
+            leave_tip(None, Some(PlaceKind::Discord)),
+            "Para sair do canal do Discord, saia pelo Discord"
+        );
+        assert_eq!(
+            leave_tip(None, None),
+            "Você não está em nenhuma live ou sala"
+        );
+    }
 }

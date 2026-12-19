@@ -32,9 +32,7 @@ const NOTES: &[Notes] = &[
         version: "1.0.11",
         title: "Novidades da Janja 1.0.11",
         intro: "O que mudou:",
-        items: &[
-            "Melhorias por dentro da Janja, para ela ficar mais estável.",
-        ],
+        items: &["Melhorias por dentro da Janja, para ela ficar mais estável."],
     },
     Notes {
         version: "1.0.10",
@@ -269,6 +267,115 @@ impl WhatsNew {
     }
 }
 
+const HISTORY_TITLE: &str = "Histórico de atualizações";
+const HISTORY_SUB: &str = "O que cada versão da Janja trouxe, da mais nova para a mais antiga.";
+const HISTORY_MAX_HEIGHT: f32 = 560.0;
+const HEADING_HEIGHT: f32 = 22.0;
+const VERSION_GAP: f32 = 16.0;
+
+/// One version in "Histórico de atualizações".
+#[derive(Debug, PartialEq)]
+struct HistoryEntry {
+    heading: String,
+    items: &'static [&'static str],
+}
+
+/// Every version's notes, newest first, the running one marked.
+fn history() -> Vec<HistoryEntry> {
+    NOTES
+        .iter()
+        .map(|notes| HistoryEntry {
+            heading: if notes.version == VERSION {
+                format!("Versão {} (a sua)", notes.version)
+            } else {
+                format!("Versão {}", notes.version)
+            },
+            items: notes.items,
+        })
+        .collect()
+}
+
+/// "Histórico de atualizações" over `area`, scrolling when it doesn't fit; true once closed.
+pub fn show_history(ctx: &egui::Context, area: Rect) -> bool {
+    let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+    let (pressed, backdrop) = dialog::show_modal(ctx, "update-history", area, |ui| {
+        let width = WIDTH.min(area.width() - 2.0 * dialog::BACKDROP_PADDING);
+        let height = HISTORY_MAX_HEIGHT.min(area.height() - 2.0 * dialog::BACKDROP_PADDING);
+        let rect = Rect::from_center_size(area.center(), vec2(width, height));
+        dialog::paint_box(ui, rect);
+        dialog::claim(ui, rect, "update-history");
+        // The layer must cover the box, or the wheel goes to the page under it.
+        ui.expand_to_include_rect(rect);
+        let head = dialog::paint_head(ui, rect.min, width, HISTORY_TITLE, HISTORY_SUB);
+        let foot = Rect::from_min_max(
+            pos2(rect.left(), rect.bottom() - dialog::FOOT_HEIGHT),
+            rect.max,
+        );
+        let body = Rect::from_min_max(
+            pos2(rect.left() + dialog::HEAD_PADDING_X, rect.top() + head),
+            pos2(
+                rect.right() - dialog::HEAD_PADDING_X / 2.0,
+                foot.top() - 8.0,
+            ),
+        );
+        let mut list = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        egui::ScrollArea::vertical()
+            .id_salt("update-history-list")
+            .max_height(body.height())
+            .auto_shrink([false, false])
+            .show(&mut list, |ui| {
+                paint_history(ui, body.width() - dialog::HEAD_PADDING_X / 2.0);
+            });
+        let row = dialog::paint_foot(ui, foot);
+        let button_width = dialog::button_width(ui, CLOSE);
+        let button = Rect::from_min_size(
+            pos2(row.right() - button_width, row.top()),
+            vec2(button_width, dialog::BUTTON_HEIGHT),
+        );
+        dialog::button(ui, button, CLOSE, ButtonKind::Primary, true)
+    });
+    pressed || backdrop || escape
+}
+
+/// Each version's heading and bullets, laid out down the scroll area.
+fn paint_history(ui: &mut egui::Ui, width: f32) {
+    let text_width = width - BULLET_WIDTH;
+    for (index, entry) in history().iter().enumerate() {
+        if index > 0 {
+            ui.add_space(VERSION_GAP);
+        }
+        let (heading, _) =
+            ui.allocate_exact_size(vec2(width, HEADING_HEIGHT), egui::Sense::hover());
+        ui.painter().text(
+            pos2(heading.left(), heading.center().y),
+            egui::Align2::LEFT_CENTER,
+            &entry.heading,
+            theme::font(15.0, theme::Weight::Bold),
+            theme::TEXT,
+        );
+        ui.add_space(4.0);
+        for item in entry.items {
+            let galley =
+                dialog::wrapped(ui, item, 14.0, theme::TEXT_MUTED, text_width, LINE_HEIGHT);
+            let (row, _) =
+                ui.allocate_exact_size(vec2(width, galley.size().y), egui::Sense::hover());
+            ui.painter().text(
+                pos2(row.left() + 4.0, row.top() + LINE_HEIGHT / 2.0),
+                egui::Align2::LEFT_CENTER,
+                "•",
+                theme::font(14.0, theme::Weight::Bold),
+                theme::BLURPLE,
+            );
+            ui.painter().galley(
+                pos2(row.left() + BULLET_WIDTH, row.top()),
+                galley,
+                theme::TEXT_MUTED,
+            );
+            ui.add_space(ITEM_GAP / 2.0);
+        }
+    }
+}
+
 fn remember(path: &PathBuf) {
     let seen = Seen {
         seen: Some(VERSION.to_owned()),
@@ -327,6 +434,23 @@ mod tests {
     fn the_running_version_seen_shows_nothing() {
         assert!(should_show(Some(VERSION), false).is_none());
         assert!(should_show(Some(VERSION), true).is_none());
+    }
+
+    #[test]
+    fn the_history_lists_every_version_newest_first() {
+        let history = history();
+        assert_eq!(history.len(), NOTES.len());
+        for (entry, notes) in history.iter().zip(NOTES) {
+            assert!(entry.heading.contains(notes.version));
+            assert_eq!(entry.items, notes.items);
+        }
+    }
+
+    #[test]
+    fn the_history_marks_the_running_version() {
+        let history = history();
+        assert_eq!(history[0].heading, format!("Versão {VERSION} (a sua)"));
+        assert_eq!(history[1].heading, format!("Versão {}", NOTES[1].version));
     }
 
     #[test]

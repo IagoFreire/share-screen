@@ -47,7 +47,7 @@ fn card_shadow() -> Shadow {
 }
 
 /// `.vc-popover`'s and `.vc-usermenu`'s box.
-fn paint_card(ui: &Ui, rect: Rect) {
+pub(super) fn paint_card(ui: &Ui, rect: Rect) {
     let painter = ui.painter();
     painter.add(card_shadow().as_shape(rect, CornerRadius::same(8)));
     painter.rect(
