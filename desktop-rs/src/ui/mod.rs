@@ -10,6 +10,7 @@ mod lives;
 mod login;
 mod pair_dialog;
 mod pip;
+mod remote_windows;
 mod player_menus;
 mod shell;
 mod stage;

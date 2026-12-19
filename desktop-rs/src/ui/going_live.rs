@@ -1,6 +1,7 @@
 //! Your own live (main.ts's liveController): the Transmitir dialog, going live off the UI
 //! thread, the audience in the panel, alerts, and asking when you leave the channel.
 
+use super::remote_windows::{RemoteAction, RemoteUi};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -64,6 +65,7 @@ pub struct Broadcasting {
     chime: JoinChime,
     asked_about_leaving: bool,
     confirming_leave: bool,
+    remote: RemoteUi,
 }
 
 impl Broadcasting {
@@ -111,6 +113,7 @@ impl Broadcasting {
         self.asked_about_leaving = false;
         self.confirming_leave = false;
         self.live_room = None;
+        self.remote.clear();
         self.live.take()
     }
 
@@ -151,10 +154,29 @@ impl Broadcasting {
                 self.end();
                 return message.map(Notice::Stopped);
             }
-            // Shown by the remote-control prompt and bar (next step).
-            LiveEvent::Status(LiveStatus::RemoteRequested { .. } | LiveStatus::RemoteState { .. }) => {}
+            LiveEvent::Status(LiveStatus::RemoteRequested { user_id, name }) => {
+                sounds::play_alert("knock");
+                self.remote.on_requested(user_id, name, std::time::Instant::now());
+            }
+            LiveEvent::Status(LiveStatus::RemoteState { state, user_id, area }) => {
+                self.remote.on_state(&state, &user_id, area);
+            }
         }
         None
+    }
+
+    fn show_remote(&mut self, ctx: &egui::Context) {
+        let actions = self.remote.show(ctx);
+        let Some(live) = &self.live else {
+            return;
+        };
+        for action in actions {
+            match action {
+                RemoteAction::Answer { user_id, allow } => live.answer_remote(&user_id, allow),
+                RemoteAction::TakeBack => live.release_remote(),
+                RemoteAction::Blocked(rect) => live.set_remote_blocked(rect),
+            }
+        }
     }
 
     /// Where you are now; leaving the live's room asks once whether to end it.
@@ -174,6 +196,7 @@ impl Broadcasting {
 
     /// The dialog and the leave question, over `area` (the window under the title bar).
     pub fn show(&mut self, ctx: &egui::Context, area: Rect, connection: Connection<'_>) {
+        self.show_remote(ctx);
         if self.confirming_leave {
             let answer = dialog::confirm(
                 ctx,

@@ -105,7 +105,7 @@ fn landing(area: Area, event: &RemoteInputEvent) -> Option<(i32, i32)> {
     window_allows(area, point).then_some(point)
 }
 
-fn area_rect(area: Area) -> Option<ScreenRect> {
+pub fn area_rect(area: Area) -> Option<ScreenRect> {
     match area {
         Area::Monitor(handle) => {
             let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
