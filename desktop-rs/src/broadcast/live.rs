@@ -23,6 +23,10 @@ use super::uplink::{BitrateController, PROBE_EVERY_MS, Probes, UplinkDelayWatch}
 use super::video::{Video, VideoOutput};
 use crate::relay::frame::{Frame, FrameType, encode};
 use crate::relay::presenter::{Joining, PresenterEvent, PresenterLink, open};
+use crate::remote::area::ScreenRect;
+use crate::remote::injector::{Area, Injector};
+use crate::remote::panic_key::{self, PanicKey};
+use crate::remote::ControlState;
 
 pub const DROPPED_MESSAGE: &str = "A conexão com o servidor caiu e a transmissão foi encerrada.";
 const CAPTURE_FAILED: &str = "Não foi possível iniciar a captura dessa fonte.";
@@ -90,6 +94,17 @@ pub enum LiveStatus {
     Alert(String),
     /// Ended by the relay, the network or the source; `None` when nothing needs saying.
     Ended(Option<String>),
+    /// A viewer asks to control this PC (Permitir / Recusar).
+    RemoteRequested {
+        user_id: String,
+        name: Option<String>,
+    },
+    /// Where that request or the control stands; `area` is what is shared, for the bar.
+    RemoteState {
+        state: ControlState,
+        user_id: String,
+        area: Area,
+    },
 }
 
 pub type Notify = Arc<dyn Fn(LiveStatus) + Send + Sync>;
@@ -98,7 +113,32 @@ enum Input {
     Relay(PresenterEvent),
     Video(VideoOutput),
     Audio(AudioOutput),
+    Remote(RemoteCommand),
     Stop,
+}
+
+/// What the presenter (or Ctrl+Alt+Esc) decides about remote control.
+enum RemoteCommand {
+    Answer { user_id: String, allow: bool },
+    Release,
+    Blocked(Option<ScreenRect>),
+}
+
+/// The viewer in control, if any, and what keeps them inside the rules.
+struct Remote {
+    area: Area,
+    injector: Injector,
+    controller: Option<String>,
+    panic_key: Option<PanicKey>,
+    /// For Ctrl+Alt+Esc, which arrives on the hook's thread.
+    inbox: Sender<Input>,
+}
+
+fn area_of(target: Target) -> Area {
+    match target {
+        Target::Monitor(handle) => Area::Monitor(handle),
+        Target::Window(handle) => Area::Window(handle),
+    }
 }
 
 /// A running live; `stop` (or dropping it) ends it.
@@ -118,6 +158,7 @@ impl Live {
         let layers = plan_layers(request.quality);
         let (video_out, video_inputs) = channel();
         forward(video_inputs, input.clone(), Input::Video);
+        let area = area_of(request.target);
         let video = Video::start(request.target, layers.clone(), video_out)
             .map_err(|_| anyhow!(CAPTURE_FAILED))?;
         let (audio_out, audio_inputs) = channel();
@@ -165,6 +206,13 @@ impl Live {
             uplink_delay: UplinkDelayWatch::default(),
             bitrate: BitrateController::default(),
             started_at: Instant::now(),
+            remote: Remote {
+                area,
+                injector: Injector::start(area),
+                controller: None,
+                panic_key: None,
+                inbox: input.clone(),
+            },
         };
         session.announce(&user_id);
         let thread = std::thread::Builder::new()
@@ -174,6 +222,24 @@ impl Live {
             input,
             thread: Some(thread),
         })
+    }
+
+    /// Permitir (`allow`) or Recusar a viewer's request to control this PC.
+    pub fn answer_remote(&self, user_id: &str, allow: bool) {
+        let _ = self.input.send(Input::Remote(RemoteCommand::Answer {
+            user_id: user_id.to_owned(),
+            allow,
+        }));
+    }
+
+    /// "Tomar de volta".
+    pub fn release_remote(&self) {
+        let _ = self.input.send(Input::Remote(RemoteCommand::Release));
+    }
+
+    /// Where the control bar sits, so the controller can't click it.
+    pub fn set_remote_blocked(&self, rect: Option<ScreenRect>) {
+        let _ = self.input.send(Input::Remote(RemoteCommand::Blocked(rect)));
     }
 
     pub fn stop(mut self) {
@@ -231,6 +297,7 @@ struct Session {
     uplink_delay: UplinkDelayWatch,
     bitrate: BitrateController,
     started_at: Instant,
+    remote: Remote,
 }
 
 /// Why the live loop ended.
@@ -280,6 +347,10 @@ impl Session {
                     self.on_audio(output);
                     None
                 }
+                Input::Remote(command) => {
+                    self.on_remote(command);
+                    None
+                }
             };
             if let Some(end) = outcome {
                 break end;
@@ -288,6 +359,41 @@ impl Session {
         // Dropping the link sends stop-presenting; video and sound stop with the session.
         if let End::Ended(message) = end {
             (self.notify)(LiveStatus::Ended(message));
+        }
+    }
+
+    fn remote_state(&mut self, state: ControlState, user_id: String) {
+        if state == ControlState::Active {
+            self.remote.injector.activate(&user_id);
+            self.remote.controller = Some(user_id.clone());
+            let inbox = self.remote.inbox.clone();
+            self.remote.panic_key = Some(panic_key::install(move || {
+                let _ = inbox.send(Input::Remote(RemoteCommand::Release));
+            }));
+        } else {
+            self.stop_remote();
+        }
+        let area = self.remote.area;
+        (self.notify)(LiveStatus::RemoteState { state, user_id, area });
+    }
+
+    /// Ends control here right away, without waiting for the relay to confirm it.
+    fn stop_remote(&mut self) {
+        self.remote.injector.deactivate();
+        self.remote.controller = None;
+        self.remote.panic_key = None;
+    }
+
+    fn on_remote(&mut self, command: RemoteCommand) {
+        match command {
+            RemoteCommand::Answer { user_id, allow } => self.link.control(json!({
+                "kind": "answer-remote-control", "userId": user_id, "allow": allow,
+            })),
+            RemoteCommand::Release => {
+                self.stop_remote();
+                self.link.control(json!({"kind": "release-remote-control"}));
+            }
+            RemoteCommand::Blocked(rect) => self.remote.injector.set_blocked(rect),
         }
     }
 
@@ -378,9 +484,15 @@ impl Session {
             PresenterEvent::ProbeAnswered(id) => self.probe_answered(id),
             PresenterEvent::Dropped => return Some(End::Ended(Some(DROPPED_MESSAGE.into()))),
             // Wired to the injector and the UI in the next steps of the remote-control work.
-            PresenterEvent::RemoteControlRequested { .. }
-            | PresenterEvent::RemoteControlState { .. }
-            | PresenterEvent::RemoteInput(_) => {}
+            PresenterEvent::RemoteControlRequested { user_id, name } => {
+                (self.notify)(LiveStatus::RemoteRequested { user_id, name });
+            }
+            PresenterEvent::RemoteControlState { state, user_id } => self.remote_state(state, user_id),
+            PresenterEvent::RemoteInput(event) => {
+                if let Some(controller) = &self.remote.controller {
+                    self.remote.injector.push(controller, event);
+                }
+            }
         }
         None
     }

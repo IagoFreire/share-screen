@@ -151,6 +151,8 @@ impl Broadcasting {
                 self.end();
                 return message.map(Notice::Stopped);
             }
+            // Shown by the remote-control prompt and bar (next step).
+            LiveEvent::Status(LiveStatus::RemoteRequested { .. } | LiveStatus::RemoteState { .. }) => {}
         }
         None
     }

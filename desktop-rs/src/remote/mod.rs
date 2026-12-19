@@ -6,5 +6,6 @@ pub mod event;
 pub mod gate;
 pub mod injector;
 pub mod keys;
+pub mod panic_key;
 
 pub use event::{ControlState, RemoteInputEvent};
