@@ -21,6 +21,16 @@ const CLOSE: &str = "Entendi";
 /// What each version brought, newest first.
 const NOTES: &[Notes] = &[
     Notes {
+        version: "1.0.10",
+        title: "Novidades da Janja 1.0.10",
+        intro: "O que mudou:",
+        items: &[
+            "Controle remoto: quem transmite pode deixar alguém que está assistindo mexer no PC. Abra \"Na sala\" e clique em \"Dar controle\" ao lado do nome.",
+            "Uma barra vermelha mostra quem está no controle. \"Tomar de volta\", \"Tirar controle\" ou Ctrl+Alt+Esc encerram na hora.",
+            "Quem recebe o controle só mexe na janela ou tela que está sendo transmitida, e pode soltar quando quiser.",
+        ],
+    },
+    Notes {
         version: "1.0.9",
         title: "Novidades da Janja 1.0.9",
         intro: "O que mudou:",
