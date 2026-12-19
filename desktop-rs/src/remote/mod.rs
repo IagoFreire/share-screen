@@ -1,6 +1,10 @@
 //! Remote control (docs/superpowers/specs/2026-12-18-controle-remoto-design.md): a
 //! presenter lets one viewer drive their mouse and keyboard over the shared area.
 
+pub mod area;
 pub mod event;
+pub mod gate;
+pub mod injector;
+pub mod keys;
 
 pub use event::{ControlState, RemoteInputEvent};
