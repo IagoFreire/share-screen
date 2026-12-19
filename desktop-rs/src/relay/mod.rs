@@ -81,6 +81,12 @@ pub struct RoomViewer {
     pub name: Option<String>,
     /// The broadcast they receive; none when they watch nothing.
     pub slot: Option<u8>,
+    /// Their Janja watches `slot`, whose presenter can hand them control.
+    #[serde(default)]
+    pub can_control: bool,
+    /// They control the PC of the presenter on `slot` now.
+    #[serde(default)]
+    pub in_control: bool,
 }
 
 /// What a desktop presenter's per-app audio captures (`AppAudioStatus`).

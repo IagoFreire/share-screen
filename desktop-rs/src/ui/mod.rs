@@ -43,6 +43,7 @@ use crate::lol::bridge::{self, BridgeConfig, BridgeHandle, Control};
 use crate::paths::Paths;
 use crate::place::{self, LivePlace, PlaceInput, PlaceKind, VoiceRoomSeat};
 use crate::player::muted::MutedApps;
+use crate::player::remote::ControlChoice;
 use crate::player::{HiddenWatch, MediaRouter, Player};
 use crate::relay::ActiveBroadcast;
 use crate::relay::room::{self, Endpoints, RoomConnection, RoomEvent, RoomTarget};
@@ -902,6 +903,11 @@ impl JanjaApp {
         };
         let (known, here) = place::whereabouts(&session.place_input());
         session.broadcasting.where_you_are(&here, known);
+        match session.player.as_mut().and_then(Player::take_control_choice) {
+            Some(ControlChoice::Give { user_id, name }) => session.broadcasting.grant_remote(&user_id, &name),
+            Some(ControlChoice::TakeBack) => session.broadcasting.take_remote_back(),
+            None => {}
+        }
         let connection = Connection {
             runtime: &self.runtime,
             events: &self.events,

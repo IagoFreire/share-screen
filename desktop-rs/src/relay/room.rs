@@ -337,13 +337,27 @@ mod tests {
         );
         assert_eq!(
             interpret(
-                &json!({"kind": "viewers", "viewers": [{"userId": "9", "name": null, "slot": 0}]})
+                &json!({"kind": "viewers", "viewers": [
+                    {"userId": "9", "name": null, "slot": 0},
+                    {"userId": "8", "name": "Ana", "slot": 0, "canControl": true, "inControl": true},
+                ]})
             ),
-            Some(RoomEvent::Viewers(vec![RoomViewer {
-                user_id: Some("9".to_owned()),
-                name: None,
-                slot: Some(0),
-            }]))
+            Some(RoomEvent::Viewers(vec![
+                RoomViewer {
+                    user_id: Some("9".to_owned()),
+                    name: None,
+                    slot: Some(0),
+                    can_control: false,
+                    in_control: false,
+                },
+                RoomViewer {
+                    user_id: Some("8".to_owned()),
+                    name: Some("Ana".to_owned()),
+                    slot: Some(0),
+                    can_control: true,
+                    in_control: true,
+                },
+            ]))
         );
         assert_eq!(
             interpret(&json!({"kind": "audio-status", "slot": 2, "status": null})),

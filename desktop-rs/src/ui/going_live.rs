@@ -154,14 +154,26 @@ impl Broadcasting {
                 self.end();
                 return message.map(Notice::Stopped);
             }
-            LiveEvent::Status(LiveStatus::RemoteRequested { user_id, name }) => {
-                self.remote.on_requested(user_id, name, std::time::Instant::now());
-            }
             LiveEvent::Status(LiveStatus::RemoteState { state, user_id, area }) => {
                 self.remote.on_state(&state, &user_id, area);
             }
         }
         None
+    }
+
+    /// "Dar controle" on someone in the viewer list.
+    pub fn grant_remote(&mut self, user_id: &str, name: &str) {
+        if let Some(live) = &self.live {
+            self.remote.on_grant(user_id.to_owned(), name.to_owned());
+            live.grant_remote(user_id);
+        }
+    }
+
+    /// "Tirar controle" in the viewer list, same as "Tomar de volta".
+    pub fn take_remote_back(&self) {
+        if let Some(live) = &self.live {
+            live.release_remote();
+        }
     }
 
     pub fn needs_remote_windows(&self) -> bool {
@@ -175,7 +187,6 @@ impl Broadcasting {
         };
         for action in actions {
             match action {
-                RemoteAction::Answer { user_id, allow } => live.answer_remote(&user_id, allow),
                 RemoteAction::TakeBack => live.release_remote(),
                 RemoteAction::Blocked(rect) => live.set_remote_blocked(rect),
             }

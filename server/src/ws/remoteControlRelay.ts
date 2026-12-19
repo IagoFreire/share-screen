@@ -1,6 +1,13 @@
 import type { ControlMessage } from "@screenshare-bot/shared";
-import { isRemoteInputEvent, REMOTE_INPUT_PER_SECOND, REMOTE_REQUEST_TIMEOUT_MS } from "@screenshare-bot/shared";
-import { createRateLimiter, createRemoteControl, type RemoteControlChange, type Requester } from "./remoteControl.js";
+import { isRemoteInputEvent, REMOTE_INPUT_PER_SECOND } from "@screenshare-bot/shared";
+import {
+  type ControlMarks,
+  createRateLimiter,
+  createRemoteControl,
+  markControl,
+  type RemoteControlChange,
+  type Requester,
+} from "./remoteControl.js";
 
 /**
  * The relay's side of remote control: turns the room's messages into remoteControl.ts
@@ -14,16 +21,16 @@ export interface RemoteControlPorts<C> {
   slotPresentedBy(conn: C): number | null;
   /** What the relay knows about a viewer connection, or null when it isn't one. */
   requesterOf(conn: C): Requester<C> | null;
-  resolveName(userId: string): Promise<string | null>;
+  /** Every viewer connection of the room, to find the one a grant names. */
+  viewers(): Requester<C>[];
   now(): number;
-  /** Runs `fn` once after the request timeout. */
-  schedule(fn: () => void, delayMs: number): void;
 }
 
 export interface RemoteControlRelay<C> {
   setAvailable(slot: number, available: boolean): void;
-  onRequest(conn: C, slot: number): void;
-  onAnswer(conn: C, userId: string, allow: boolean): void;
+  onGrant(conn: C, userId: string): void;
+  /** The viewer list's people, marked for "Dar controle" (see markControl). */
+  markPeople<P extends { userId: string | null; slot: number | null }>(people: P[]): Array<P & ControlMarks>;
   onRelease(conn: C): void;
   onInput(conn: C, event: unknown): void;
   onConnGone(conn: C): void;
@@ -31,7 +38,7 @@ export interface RemoteControlRelay<C> {
 }
 
 export function createRemoteControlRelay<C>(ports: RemoteControlPorts<C>): RemoteControlRelay<C> {
-  const control = createRemoteControl<C>({ now: ports.now });
+  const control = createRemoteControl<C>();
   const limiters = new Map<C, { allow(): boolean }>();
 
   function deliver(changes: RemoteControlChange<C>[]): void {
@@ -55,29 +62,12 @@ export function createRemoteControlRelay<C>(ports: RemoteControlPorts<C>): Remot
   return {
     setAvailable: (slot, available) => control.setAvailable(slot, available),
 
-    onRequest(conn, slot) {
-      const requester = ports.requesterOf(conn);
-      const presenter = ports.presenterOf(slot);
-      if (!requester || presenter === undefined) return;
-      const changes = control.request(slot, requester, presenter);
-      deliver(changes);
-      if (!changes.some((change) => change.state === "pending")) return;
-      ports.schedule(() => deliver(control.expire()), REMOTE_REQUEST_TIMEOUT_MS + 50);
-      const asked = control.pendingOn(slot);
-      ports
-        .resolveName(requester.userId)
-        .catch(() => null)
-        .then((name) => {
-          if (asked !== null && control.pendingOn(slot) === asked) {
-            ports.send(presenter, { kind: "remote-control-requested", userId: requester.userId, name });
-          }
-        });
+    onGrant(conn, userId) {
+      const slot = ports.slotPresentedBy(conn);
+      if (slot !== null) deliver(control.grant(slot, conn, userId, ports.viewers()));
     },
 
-    onAnswer(conn, userId, allow) {
-      const slot = ports.slotPresentedBy(conn);
-      if (slot !== null) deliver(control.answer(slot, userId, allow));
-    },
+    markPeople: (people) => markControl(people, ports.viewers(), control),
 
     onRelease(conn) {
       const slot = ports.slotPresentedBy(conn);

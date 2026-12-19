@@ -156,6 +156,28 @@ pub struct ViewerEntry {
     /// For the avatar color; none without an id (`avatarColor(null)`).
     pub color_seed: Option<String>,
     pub detail: &'static str,
+    /// "Dar controle" / "Tirar controle", shown to whoever transmits the live they watch.
+    pub control: Option<ControlOffer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlOffer {
+    pub user_id: String,
+    pub in_control: bool,
+}
+
+/// What this user, live on one of `streams`, can do about `viewer` controlling their PC.
+fn control_offer(viewer: &RoomViewer, streams: &[StreamInfo], user_id: &str) -> Option<ControlOffer> {
+    let id = viewer.user_id.as_deref().filter(|id| *id != user_id && !user_id.is_empty())?;
+    if !(viewer.can_control || viewer.in_control) {
+        return None;
+    }
+    let mine = streams.iter().any(|stream| {
+        Some(stream.slot) == viewer.slot
+            && stream.remote_control
+            && stream.presenter_id.as_deref() == Some(user_id)
+    });
+    mine.then(|| ControlOffer { user_id: id.to_owned(), in_control: viewer.in_control })
 }
 
 /// `shortId`: the last four characters of an id.
@@ -225,6 +247,7 @@ pub fn viewer_entries(
                 initial,
                 color_seed: viewer.user_id.clone(),
                 detail: activity(viewer, is_presenter, streams, selected),
+                control: control_offer(viewer, streams, user_id),
             };
             (entry, is_presenter)
         })
@@ -486,21 +509,29 @@ mod tests {
                 user_id: Some("me".to_owned()),
                 name: Some("iago".to_owned()),
                 slot: Some(0),
+                can_control: false,
+                in_control: false,
             },
             RoomViewer {
                 user_id: Some("12345678".to_owned()),
                 name: None,
                 slot: Some(1),
+                can_control: false,
+                in_control: false,
             },
             RoomViewer {
                 user_id: Some("p".to_owned()),
                 name: Some("ana".to_owned()),
                 slot: None,
+                can_control: false,
+                in_control: false,
             },
             RoomViewer {
                 user_id: None,
                 name: None,
                 slot: Some(7),
+                can_control: false,
+                in_control: false,
             },
         ];
         let entries = viewer_entries(&viewers, &streams, Some(0), "me");
@@ -512,6 +543,43 @@ mod tests {
         assert_eq!(entries[2].detail, "Assistindo outra live");
         assert_eq!(entries[3].detail, "Não está assistindo");
         assert_eq!(entries[3].initial, "?");
+    }
+
+    #[test]
+    fn offers_control_only_to_whoever_transmits_the_live_they_watch() {
+        let mut mine = stream(0, "me");
+        mine.remote_control = true;
+        let mut other = stream(1, "q");
+        other.remote_control = true;
+        let streams = vec![mine, other];
+        let viewer = |id: &str, slot: u8, can: bool, has: bool| RoomViewer {
+            user_id: Some(id.to_owned()),
+            name: None,
+            slot: Some(slot),
+            can_control: can,
+            in_control: has,
+        };
+        let viewers = vec![
+            viewer("ana", 0, true, false),
+            viewer("bia", 0, true, true),
+            viewer("web", 0, false, false),
+            viewer("cai", 1, true, false),
+        ];
+        let offers: Vec<_> = viewer_entries(&viewers, &streams, Some(0), "me")
+            .into_iter()
+            .map(|entry| entry.control)
+            .collect();
+        assert_eq!(
+            offers,
+            [
+                Some(ControlOffer { user_id: "ana".into(), in_control: false }),
+                Some(ControlOffer { user_id: "bia".into(), in_control: true }),
+                None,
+                None,
+            ]
+        );
+        let as_viewer = viewer_entries(&viewers, &streams, Some(0), "ana");
+        assert!(as_viewer.iter().all(|entry| entry.control.is_none()));
     }
 
     #[test]

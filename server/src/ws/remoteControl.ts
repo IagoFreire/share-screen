@@ -1,12 +1,12 @@
 import type { RemoteControlEndReason, RemoteControlStateName } from "@screenshare-bot/shared";
-import { REMOTE_REQUEST_TIMEOUT_MS } from "@screenshare-bot/shared";
 
 /**
  * Who may drive a presenter's PC (docs/superpowers/specs/2026-12-18-controle-remoto-design.md):
- * per live, nobody, one pending request, or one connection in control. Pure and generic
+ * per live, nobody or one connection in control, handed it by the presenter. Pure and generic
  * over the connection type, so the relay only wires sockets and messages to it.
  */
 
+/** A viewer connection the presenter could hand control to. */
 export interface Requester<C> {
   conn: C;
   userId: string;
@@ -29,10 +29,8 @@ export interface RemoteControlChange<C> {
 }
 
 interface Holder<C> {
-  phase: "pending" | "active";
   conn: C;
   userId: string;
-  since: number;
 }
 
 interface SlotState<C> {
@@ -42,21 +40,57 @@ interface SlotState<C> {
 
 export interface RemoteControl<C> {
   setAvailable(slot: number, available: boolean): void;
-  request(slot: number, requester: Requester<C>, presenter: C): RemoteControlChange<C>[];
-  answer(slot: number, userId: string, allow: boolean): RemoteControlChange<C>[];
+  /** The presenter hands control to one viewer, taking it from whoever had it. */
+  grant(slot: number, presenter: C, userId: string, candidates: Requester<C>[]): RemoteControlChange<C>[];
   releaseByPresenter(slot: number): RemoteControlChange<C>[];
   releaseByConn(conn: C): RemoteControlChange<C>[];
   connGone(conn: C): RemoteControlChange<C>[];
   slotGone(slot: number): RemoteControlChange<C>[];
-  expire(): RemoteControlChange<C>[];
   canForward(slot: number, from: C): boolean;
-  hasPending(): boolean;
-  /** The pending request on `slot` right now, compared by identity to spot a stale one. */
-  pendingOn(slot: number): object | null;
+  holderOf(slot: number): string | null;
+  isAvailable(slot: number): boolean;
 }
 
-export function createRemoteControl<C>(opts: { now: () => number; timeoutMs?: number }): RemoteControl<C> {
-  const timeoutMs = opts.timeoutMs ?? REMOTE_REQUEST_TIMEOUT_MS;
+/** A viewer-list entry, marked for the presenter's "Dar controle" / "Tirar controle". */
+export interface ControlMarks {
+  canControl?: boolean;
+  inControl?: boolean;
+}
+
+/**
+ * Marks each person in the viewer list: `canControl` when one of their connections may be
+ * handed control of the live they watch, `inControl` when they hold it.
+ */
+export function markControl<P extends { userId: string | null; slot: number | null }, C>(
+  people: P[],
+  viewers: Requester<C>[],
+  control: Pick<RemoteControl<C>, "holderOf" | "isAvailable">,
+): Array<P & ControlMarks> {
+  return people.map((person) => {
+    const { userId, slot } = person;
+    if (userId === null || slot === null || !control.isAvailable(slot)) return person;
+    const canControl = viewers.some((viewer) => viewer.userId === userId && canReceiveControl(viewer, slot));
+    const inControl = control.holderOf(slot) === userId;
+    return {
+      ...person,
+      ...(canControl ? { canControl: true } : {}),
+      ...(inControl ? { inControl: true } : {}),
+    };
+  });
+}
+
+/** Whether `viewer` may be handed control of the live on `slot`. */
+export function canReceiveControl<C>(viewer: Requester<C>, slot: number): boolean {
+  return (
+    viewer.verified &&
+    !viewer.spectatorOnly &&
+    !viewer.hidden &&
+    !viewer.isPresenterOfSlot &&
+    viewer.watchingSlot === slot
+  );
+}
+
+export function createRemoteControl<C>(): RemoteControl<C> {
   /** Only lives that announced remoteControl have an entry. */
   const slots = new Map<number, SlotState<C>>();
 
@@ -90,10 +124,6 @@ export function createRemoteControl<C>(opts: { now: () => number; timeoutMs?: nu
     return changes;
   }
 
-  function refuse(slot: number, requester: Requester<C>, reason: RemoteControlEndReason): RemoteControlChange<C>[] {
-    return [{ slot, to: requester.conn, state: "ended", userId: requester.userId, reason, toPresenter: false }];
-  }
-
   return {
     setAvailable(slot, available) {
       if (available) {
@@ -103,29 +133,19 @@ export function createRemoteControl<C>(opts: { now: () => number; timeoutMs?: nu
       }
     },
 
-    request(slot, requester, presenter) {
+    grant(slot, presenter, userId, candidates) {
       const state = slots.get(slot);
-      const eligible =
-        state !== undefined &&
-        requester.verified &&
-        !requester.spectatorOnly &&
-        !requester.hidden &&
-        !requester.isPresenterOfSlot &&
-        requester.watchingSlot === slot;
-      if (!state || !eligible) return refuse(slot, requester, "unavailable");
-      if (state.holder) return refuse(slot, requester, "busy");
+      const unavailable: RemoteControlChange<C>[] = [
+        { slot, to: presenter, state: "ended", userId, reason: "unavailable", toPresenter: true },
+      ];
+      if (!state) return unavailable;
+      const viewer = candidates.find((c) => c.userId === userId && canReceiveControl(c, slot));
+      if (!viewer) return unavailable;
+      if (state.holder?.conn === viewer.conn) return [];
       state.presenter = presenter;
-      state.holder = { phase: "pending", conn: requester.conn, userId: requester.userId, since: opts.now() };
-      return both(slot, state, state.holder, "pending");
-    },
-
-    answer(slot, userId, allow) {
-      const state = slots.get(slot);
-      const holder = state?.holder;
-      if (!state || !holder || holder.phase !== "pending" || holder.userId !== userId) return [];
-      if (!allow) return end(slot, "denied");
-      holder.phase = "active";
-      return both(slot, state, holder, "active");
+      const changes = end(slot, "released");
+      state.holder = { conn: viewer.conn, userId };
+      return [...changes, ...both(slot, state, state.holder, "active")];
     },
 
     releaseByPresenter: (slot) => end(slot, "released"),
@@ -138,25 +158,12 @@ export function createRemoteControl<C>(opts: { now: () => number; timeoutMs?: nu
       return changes;
     },
 
-    expire() {
-      const deadline = opts.now() - timeoutMs;
-      return endWhere((holder) => holder.phase === "pending" && holder.since < deadline, "expired");
-    },
-
     canForward(slot, from) {
-      const holder = slots.get(slot)?.holder;
-      return holder?.phase === "active" && holder.conn === from;
+      return slots.get(slot)?.holder?.conn === from;
     },
 
-    pendingOn(slot) {
-      const holder = slots.get(slot)?.holder;
-      return holder?.phase === "pending" ? holder : null;
-    },
-
-    hasPending() {
-      for (const state of slots.values()) if (state.holder?.phase === "pending") return true;
-      return false;
-    },
+    holderOf: (slot) => slots.get(slot)?.holder?.userId ?? null,
+    isAvailable: (slot) => slots.has(slot),
   };
 }
 

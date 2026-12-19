@@ -14,6 +14,7 @@ use super::stage::{BUTTON, ButtonLook, PLAYER_TEXT, Row, TILE};
 use super::theme::{self, Weight};
 use super::widgets::{Icon, color_for, paint_text};
 use crate::player::Player;
+use crate::player::remote::ControlChoice;
 use crate::player::admin::{
     self, ALERT_ITEMS, AppAudioRow, GAIN_PRESETS, GAIN_STEP_PERCENT, MAX_GAIN_PERCENT,
     QualityChoice,
@@ -130,23 +131,11 @@ pub fn text_buttons(ui: &mut Ui, row: &mut Row<'_>, player: &mut Player, anchors
             toggle(ui.ctx(), player, Menu::Sounds);
         }
     }
-    if player.can_request_remote() {
-        use crate::player::remote::RemoteStatus;
-        let status = player.remote.status;
-        let label = match status {
-            RemoteStatus::Idle => "Pedir controle",
-            RemoteStatus::Pending => "Aguardando…",
-            RemoteStatus::Active => "Soltar controle",
-        };
-        let tip = match status {
-            RemoteStatus::Idle => "Pedir para usar o mouse e o teclado de quem transmite",
-            RemoteStatus::Pending => "Cancelar o pedido",
-            RemoteStatus::Active => "Devolver o controle",
-        };
-        let active = status == RemoteStatus::Active;
-        let (_, clicked) = text_button(ui, row, "remote", label, tip, active, false);
+    if player.remote.status == crate::player::remote::RemoteStatus::Active {
+        let tip = "Devolver o controle a quem transmite";
+        let (_, clicked) = text_button(ui, row, "remote", "Soltar controle", tip, true, false);
         if clicked {
-            player.toggle_remote();
+            player.release_remote();
         }
     }
     if !moderates {
@@ -818,10 +807,11 @@ fn quality_pop(ui: &mut Ui, rect: Rect, player: &mut Player) -> bool {
 
 // "Na sala"
 
-const VIEWERS_WIDTH: f32 = 260.0;
+const VIEWERS_WIDTH: f32 = 320.0;
 const VIEWERS_HEAD: f32 = 27.0;
 const VIEWER_ROW: f32 = 40.0;
 const VIEWERS_MESSAGE: f32 = 30.0;
+const CONTROL_BUTTON: Vec2 = Vec2::new(104.0, 26.0);
 
 fn viewers_size(ui: &Ui, player: &Player) -> Vec2 {
     let list = match player.viewer_entries() {
@@ -870,7 +860,9 @@ fn viewers_pop(ui: &mut Ui, rect: Rect, player: &mut Player) -> bool {
         .show(&mut list_ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for entry in &entries {
-                viewer_row(ui, entry);
+                if let Some(choice) = viewer_row(ui, entry) {
+                    player.remote.choice = Some(choice);
+                }
             }
         });
     false
@@ -887,7 +879,7 @@ fn viewers_message(ui: &Ui, list: Rect, text: &str) -> bool {
     false
 }
 
-fn viewer_row(ui: &mut Ui, entry: &admin::ViewerEntry) {
+fn viewer_row(ui: &mut Ui, entry: &admin::ViewerEntry) -> Option<ControlChoice> {
     let (row, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), VIEWER_ROW), Sense::hover());
     if response.hovered() {
@@ -905,7 +897,9 @@ fn viewer_row(ui: &mut Ui, entry: &admin::ViewerEntry) {
         Color32::WHITE,
     );
     let text_left = center.x + 14.0 + 10.0;
-    let width = row.right() - 8.0 - text_left;
+    let offer = entry.control.as_ref();
+    let button_width = if offer.is_some() { CONTROL_BUTTON.x + 8.0 } else { 0.0 };
+    let width = row.right() - 8.0 - button_width - text_left;
     paint_text(
         ui,
         pos2(text_left, row.center().y + 1.0),
@@ -924,6 +918,27 @@ fn viewer_row(ui: &mut Ui, entry: &admin::ViewerEntry) {
         HINT,
         width,
     );
+    let offer = offer?;
+    let button = Rect::from_min_size(
+        pos2(row.right() - 8.0 - CONTROL_BUTTON.x, row.center().y - CONTROL_BUTTON.y / 2.0),
+        CONTROL_BUTTON,
+    );
+    let (label, tip, fill) = if offer.in_control {
+        ("Tirar controle", "Tomar de volta o mouse e o teclado", theme::RED_ACTIVE)
+    } else {
+        ("Dar controle", "Deixar essa pessoa usar seu mouse e teclado na área transmitida", theme::BLURPLE)
+    };
+    let clicked = ui
+        .put(button, egui::Button::new(egui::RichText::new(label).size(12.0).color(Color32::WHITE)).fill(fill))
+        .on_hover_text(tip)
+        .clicked();
+    clicked.then(|| {
+        if offer.in_control {
+            ControlChoice::TakeBack
+        } else {
+            ControlChoice::Give { user_id: offer.user_id.clone(), name: entry.name.clone() }
+        }
+    })
 }
 
 // --- "Estatísticas" ---

@@ -9,17 +9,14 @@ const SLOT = 0;
 
 function harness() {
   const sent: Array<[Conn, ControlMessage]> = [];
-  const timers: Array<() => void> = [];
-  let clock = 0;
   const viewers = new Map<Conn, Requester<Conn>>();
   const ports: RemoteControlPorts<Conn> = {
     send: (to, message) => sent.push([to, message]),
     presenterOf: (slot) => (slot === SLOT ? "presenter" : undefined),
     slotPresentedBy: (conn) => (conn === "presenter" ? SLOT : null),
     requesterOf: (conn) => viewers.get(conn) ?? null,
-    resolveName: async (userId) => `Nome de ${userId}`,
-    now: () => clock,
-    schedule: (fn) => timers.push(fn),
+    viewers: () => [...viewers.values()],
+    now: () => 0,
   };
   const relay = createRemoteControlRelay(ports);
   const addViewer = (conn: Conn, overrides: Partial<Requester<Conn>> = {}) =>
@@ -28,14 +25,13 @@ function harness() {
       spectatorOnly: false, hidden: false, isPresenterOfSlot: false, ...overrides,
     });
   const to = (conn: Conn) => sent.filter(([c]) => c === conn).map(([, m]) => m);
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-  return { relay, sent, to, addViewer, timers, flush, advance: (ms: number) => (clock += ms) };
+  return { relay, sent, to, addViewer };
 }
 
 const move = { t: "move", x: 0.5, y: 0.5 };
 
 describe("remote control in the relay", () => {
-  it("shows the live as taking requests in its stream info", () => {
+  it("shows the live as able to hand control in its stream info", () => {
     const room = new Room("r", 10);
     room.allocateSlot("presenter" as never, "p", null, undefined);
     room.setRemoteControl(SLOT, true);
@@ -44,31 +40,28 @@ describe("remote control in the relay", () => {
     expect(room.streams[0]?.remoteControl).toBeUndefined();
   });
 
-  it("asks the presenter with the requester's name, then forwards input once allowed", async () => {
+  it("hands control when the presenter picks a viewer, then forwards their input", () => {
     const h = harness();
     h.addViewer("a");
     h.relay.setAvailable(SLOT, true);
-    h.relay.onRequest("a", SLOT);
-    await h.flush();
-    expect(h.to("presenter")).toContainEqual({ kind: "remote-control-requested", userId: "user-a", name: "Nome de user-a" });
-    expect(h.to("a")).toContainEqual(expect.objectContaining({ kind: "remote-control-state", state: "pending" }));
-
-    h.relay.onAnswer("presenter", "user-a", true);
-    expect(h.to("a")).toContainEqual(expect.objectContaining({ kind: "remote-control-state", state: "active", slot: SLOT }));
+    h.relay.onGrant("presenter", "user-a");
+    expect(h.to("a")).toEqual([{ kind: "remote-control-state", slot: SLOT, state: "active", userId: "user-a" }]);
+    expect(h.to("presenter")).toEqual([{ kind: "remote-control-state", slot: SLOT, state: "active", userId: "user-a" }]);
 
     h.relay.onInput("a", move);
     expect(h.to("presenter")).toContainEqual({ kind: "remote-input", event: move });
   });
 
-  it("drops input from a third party, invalid events, and answers from anyone but the presenter", () => {
+  it("ignores a grant from anyone but the presenter, and input from anyone but the chosen viewer", () => {
     const h = harness();
     h.addViewer("a");
     h.addViewer("b");
     h.relay.setAvailable(SLOT, true);
-    h.relay.onRequest("a", SLOT);
-    h.relay.onAnswer("b", "user-a", true);
-    h.relay.onInput("a", move);
-    h.relay.onAnswer("presenter", "user-a", true);
+    h.relay.onGrant("b", "user-b");
+    h.relay.onInput("b", move);
+    expect(h.sent).toEqual([]);
+
+    h.relay.onGrant("presenter", "user-a");
     h.relay.onInput("b", move);
     h.relay.onInput("a", { t: "move", x: 2, y: 0 });
     expect(h.to("presenter").filter((m) => m.kind === "remote-input")).toEqual([]);
@@ -78,8 +71,7 @@ describe("remote control in the relay", () => {
     const h = harness();
     h.addViewer("a");
     h.relay.setAvailable(SLOT, true);
-    h.relay.onRequest("a", SLOT);
-    h.relay.onAnswer("presenter", "user-a", true);
+    h.relay.onGrant("presenter", "user-a");
     for (let i = 0; i < 300; i++) h.relay.onInput("a", move);
     expect(h.to("presenter").filter((m) => m.kind === "remote-input")).toHaveLength(240);
   });
@@ -87,52 +79,36 @@ describe("remote control in the relay", () => {
   it("tells the presenter when the controller disconnects, and the viewer when the live stops", () => {
     const h = harness();
     h.addViewer("a");
+    h.addViewer("b");
     h.relay.setAvailable(SLOT, true);
-    h.relay.onRequest("a", SLOT);
-    h.relay.onAnswer("presenter", "user-a", true);
+    h.relay.onGrant("presenter", "user-a");
     h.relay.onConnGone("a");
     expect(h.to("presenter")).toContainEqual(expect.objectContaining({ state: "ended", reason: "left" }));
 
-    h.addViewer("b");
-    h.relay.onRequest("b", SLOT);
+    h.relay.onGrant("presenter", "user-b");
     h.relay.onSlotGone(SLOT);
-    expect(h.to("b")).toContainEqual(expect.objectContaining({ state: "ended" }));
-  });
-
-  it("expires an unanswered request when its timer fires", () => {
-    const h = harness();
-    h.addViewer("a");
-    h.relay.setAvailable(SLOT, true);
-    h.relay.onRequest("a", SLOT);
-    expect(h.timers).toHaveLength(1);
-    h.advance(30_001);
-    h.timers[0]!();
-    expect(h.to("a")).toContainEqual(expect.objectContaining({ state: "ended", reason: "expired" }));
+    expect(h.to("b").at(-1)).toMatchObject({ state: "ended", reason: "left" });
   });
 
   it("lets either side release", () => {
     const h = harness();
     h.addViewer("a");
     h.relay.setAvailable(SLOT, true);
-    h.relay.onRequest("a", SLOT);
-    h.relay.onAnswer("presenter", "user-a", true);
+    h.relay.onGrant("presenter", "user-a");
     h.relay.onRelease("presenter");
-    expect(h.to("a")).toContainEqual(expect.objectContaining({ state: "ended", reason: "released" }));
-    h.relay.onRequest("a", SLOT);
+    expect(h.to("a").at(-1)).toMatchObject({ state: "ended", reason: "released" });
+    h.relay.onGrant("presenter", "user-a");
     h.relay.onRelease("a");
     expect(h.to("presenter").at(-1)).toMatchObject({ state: "ended", reason: "released" });
   });
 
-  it("never asks the presenter about a request that is no longer the pending one", async () => {
+  it("marks the viewer list for the presenter", () => {
     const h = harness();
     h.addViewer("a");
-    h.addViewer("b");
     h.relay.setAvailable(SLOT, true);
-    h.relay.onRequest("a", SLOT);
-    h.relay.onRelease("a");
-    h.relay.onRequest("b", SLOT);
-    await h.flush();
-    const asked = h.to("presenter").filter((m) => m.kind === "remote-control-requested");
-    expect(asked).toEqual([{ kind: "remote-control-requested", userId: "user-b", name: "Nome de user-b" }]);
+    h.relay.onGrant("presenter", "user-a");
+    expect(h.relay.markPeople([{ userId: "user-a", slot: SLOT, name: "A" }])).toEqual([
+      { userId: "user-a", slot: SLOT, name: "A", canControl: true, inControl: true },
+    ]);
   });
 });

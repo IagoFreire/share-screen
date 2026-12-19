@@ -194,7 +194,7 @@ export interface StreamInfo {
    * MAX_STREAM_GAIN); every viewer plays it at their own volume times this. Absent at 1.
    */
   gain?: number;
-  /** The presenter (the Janja desktop app) takes remote-control requests. */
+  /** The presenter (the Janja desktop app) can hand a viewer control of its PC. */
   remoteControl?: boolean;
 }
 
@@ -229,6 +229,13 @@ export interface RoomViewer {
   name: string | null;
   /** The broadcast they receive; null when they watch none. */
   slot: number | null;
+  /**
+   * Their Janja desktop app watches `slot`, whose presenter can hand them control
+   * ("Dar controle"). Absent otherwise.
+   */
+  canControl?: boolean;
+  /** They control the PC of the presenter on `slot` right now. */
+  inControl?: boolean;
 }
 
 /** The Discord account a desktop-app session belongs to, as the app displays it. */
@@ -256,9 +263,9 @@ export interface DesktopLoginResponse {
 
 /**
  * Remote control (see docs/superpowers/specs/2026-12-18-controle-remoto-design.md): a
- * desktop presenter lets one viewer drive their mouse and keyboard over the shared area.
- * Coordinates are 0..1 over the transmitted picture; the relay forwards these only from
- * the connection the presenter allowed, and the presenter's app checks again.
+ * desktop presenter hands one viewer the drive of their mouse and keyboard over the
+ * shared area. Coordinates are 0..1 over the transmitted picture; the relay forwards
+ * these only from the connection the presenter chose, and the presenter's app checks again.
  */
 export type RemoteMouseButton = "left" | "right" | "middle";
 export type RemoteInputEvent =
@@ -269,15 +276,14 @@ export type RemoteInputEvent =
   | { t: "text"; text: string }
   | { t: "modifiers"; ctrl: boolean; shift: boolean; alt: boolean };
 
-export type RemoteControlEndReason = "denied" | "busy" | "released" | "left" | "expired" | "unavailable";
-export type RemoteControlStateName = "pending" | "active" | "ended";
+export type RemoteControlEndReason = "released" | "left" | "unavailable";
+export type RemoteControlStateName = "active" | "ended";
 
 export const MAX_REMOTE_TEXT = 32;
 export const MAX_REMOTE_KEY_NAME = 24;
 /** Wheel lines one event may scroll, either way. */
 export const MAX_REMOTE_WHEEL = 20;
 export const REMOTE_INPUT_PER_SECOND = 240;
-export const REMOTE_REQUEST_TIMEOUT_MS = 30_000;
 
 const REMOTE_BUTTONS: readonly string[] = ["left", "right", "middle"];
 
@@ -520,15 +526,14 @@ export type ControlMessage =
    * off, unlike pausing the whole connection.
    */
   | { kind: "set-video-enabled"; enabled: boolean }
-  /** Viewer -> server: ask to control the PC of the presenter on `slot`. */
-  | { kind: "request-remote-control"; slot: number }
-  /** Server -> presenter: someone asked; `name` resolved like the viewer list's. */
-  | { kind: "remote-control-requested"; userId: string; name: string | null }
-  /** Presenter -> server: Permitir / Recusar that request. */
-  | { kind: "answer-remote-control"; userId: string; allow: boolean }
-  /** Presenter ("Tomar de volta") or viewer ("Soltar controle", cancel) -> server. */
+  /**
+   * Presenter -> server: "Dar controle" on someone in the viewer list. They get control
+   * at once, and whoever had it loses it.
+   */
+  | { kind: "grant-remote-control"; userId: string }
+  /** Presenter ("Tomar de volta") or viewer ("Soltar controle") -> server. */
   | { kind: "release-remote-control" }
-  /** Server -> the presenter and the requester. */
+  /** Server -> the presenter and the viewer handed control. */
   | {
       kind: "remote-control-state";
       slot: number;

@@ -39,6 +39,7 @@ import { countSpectators, listRoomPeople } from "./viewerList.js";
 import { canPresentIn, specialRoomAccess } from "./roomAccess.js";
 import { openTransmitInDesktop, voiceRoomLives } from "../voice/voiceServer.js";
 import { liveAlerts } from "../push/liveAlerts.js";
+import type { Requester } from "./remoteControl.js";
 import { createRemoteControlRelay, type RemoteControlRelay } from "./remoteControlRelay.js";
 
 /** The frame header carries the layer in 2 bits. */
@@ -126,6 +127,21 @@ const connectionState = new WeakMap<WebSocket, ConnectionState>();
 /** Who may drive each presenter's PC, per room (see remoteControlRelay.ts). */
 const remoteControls = new WeakMap<Room, RemoteControlRelay<WebSocket>>();
 
+/** What remote control needs to know about a viewer connection, or null without a user. */
+function requesterOf(room: Room, ws: WebSocket): Requester<WebSocket> | null {
+  const state = connectionState.get(ws);
+  if (!state?.userId) return null;
+  return {
+    conn: ws,
+    userId: state.userId,
+    verified: state.isVerified,
+    watchingSlot: state.selectedSlot,
+    spectatorOnly: state.spectatorOnly,
+    hidden: state.hidden,
+    isPresenterOfSlot: room.slotOf(ws) !== null || room.slotOfUser(state.userId) === state.selectedSlot,
+  };
+}
+
 function remoteControlOf(room: Room): RemoteControlRelay<WebSocket> {
   let relay = remoteControls.get(room);
   if (!relay) {
@@ -133,24 +149,16 @@ function remoteControlOf(room: Room): RemoteControlRelay<WebSocket> {
       send,
       presenterOf: (slot) => room.getPresenter(slot)?.ws,
       slotPresentedBy: (ws) => room.slotOf(ws),
-      requesterOf: (ws) => {
-        const state = connectionState.get(ws);
-        if (!state?.userId) return null;
-        return {
-          conn: ws,
-          userId: state.userId,
-          verified: state.isVerified,
-          watchingSlot: state.selectedSlot,
-          spectatorOnly: state.spectatorOnly,
-          hidden: state.hidden,
-          isPresenterOfSlot: room.slotOf(ws) !== null || room.slotOfUser(state.userId) === state.selectedSlot,
-        };
+      requesterOf: (ws) => requesterOf(room, ws),
+      viewers: () => {
+        const viewers: Requester<WebSocket>[] = [];
+        room.forEachViewer((ws) => {
+          const viewer = requesterOf(room, ws);
+          if (viewer) viewers.push(viewer);
+        });
+        return viewers;
       },
-      resolveName: (userId) => resolveUserName(userId),
       now: () => Date.now(),
-      schedule: (fn, delayMs) => {
-        setTimeout(fn, delayMs).unref();
-      },
     });
     remoteControls.set(room, relay);
   }
@@ -252,8 +260,9 @@ async function roomName(roomId: string): Promise<string | null> {
 
 /** Sends who is in `room` (the viewer list), names looked up like the broadcast list's. */
 async function sendViewers(ws: WebSocket, room: Room): Promise<void> {
+  const people = remoteControlOf(room).markPeople(listRoomPeople(viewerStates(room)));
   const viewers = await Promise.all(
-    listRoomPeople(viewerStates(room)).map(async (person) => ({ ...person, name: await resolveUserName(person.userId) })),
+    people.map(async (person) => ({ ...person, name: await resolveUserName(person.userId) })),
   );
   send(ws, { kind: "viewers", viewers });
 }
@@ -754,18 +763,15 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
       return;
     }
 
-    case "request-remote-control":
-    case "answer-remote-control":
+    case "grant-remote-control":
     case "release-remote-control":
     case "remote-input": {
       if (!state.roomId) return;
       const room = roomManager.getRoom(state.roomId);
       if (!room) return;
       const remote = remoteControlOf(room);
-      if (message.kind === "request-remote-control") {
-        if (Number.isInteger(message.slot)) remote.onRequest(ws, message.slot);
-      } else if (message.kind === "answer-remote-control") {
-        if (typeof message.userId === "string") remote.onAnswer(ws, message.userId, message.allow === true);
+      if (message.kind === "grant-remote-control") {
+        if (typeof message.userId === "string") remote.onGrant(ws, message.userId);
       } else if (message.kind === "release-remote-control") {
         remote.onRelease(ws);
       } else {

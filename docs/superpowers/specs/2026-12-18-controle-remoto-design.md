@@ -2,6 +2,35 @@
 
 Data: 2026-12-18 · Status: rascunho para aprovação
 
+## Revisão de 2026-12-19: quem transmite escolhe
+
+Depois do teste ao vivo, o usuário inverteu o fluxo. Esta seção vale acima do resto do
+documento onde os dois divergem.
+
+- **Não existe mais pedido.** Saem "Pedir controle", o aviso "Fulano quer controlar seu
+  PC", Permitir/Recusar, a trava de 1 s, o estado `pending`, a expiração de 30 s e o som de
+  bater na porta.
+- **Quem transmite dá o controle pela lista de espectadores** ("Na sala"). Ao lado de
+  cada pessoa que assiste a live dele pela Janja desktop aparece "Dar controle". Para
+  quem já está no controle, o botão vira "Tirar controle".
+- **Começa na hora.** O espectador escolhido não precisa aceitar. O player dele mostra
+  "Você recebeu o controle do PC" e o botão "Soltar controle".
+- Dar o controle a outra pessoa tira de quem tinha.
+- Continuam iguais: a barra "Fulano está controlando seu PC · Ctrl+Alt+Esc corta" com
+  "Tomar de volta", o Ctrl+Alt+Esc, a área limitada ao que é transmitido, o limite de
+  240 eventos/s e a soltura de teclas.
+
+Protocolo novo:
+
+| Mensagem | Direção | O quê |
+|---|---|---|
+| `grant-remote-control { userId }` | presenter → relay | Dar controle. O relay só aceita do socket presenter daquele slot e só para uma conexão verificada (Janja), não oculta, que assiste aquele slot. Senão responde `ended/unavailable` só ao presenter. |
+| `remote-control-state { slot, state: "active" \| "ended", userId, reason? }` | relay → os dois | `reason`: `released`, `left` ou `unavailable`. |
+| `RoomViewer.canControl` / `inControl` | relay → lista | Marcam quem pode receber o controle da live que assiste e quem está com ele. |
+
+O app de quem transmite continua conferindo por conta própria: só ativa o injetor para
+quem ele mesmo escolheu naquela live (`remote/consent.rs`).
+
 ## Por quê
 
 Quem está transmitindo pela Janja quer poder deixar um amigo que está assistindo mexer

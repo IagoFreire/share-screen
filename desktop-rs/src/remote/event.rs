@@ -106,7 +106,6 @@ impl RemoteInputEvent {
 /// `remote-control-state`'s `state`, with the reason when it ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlState {
-    Pending,
     Active,
     Ended(String),
 }
@@ -114,7 +113,6 @@ pub enum ControlState {
 impl ControlState {
     pub fn from_json(message: &Value) -> Option<Self> {
         Some(match message["state"].as_str()? {
-            "pending" => Self::Pending,
             "active" => Self::Active,
             "ended" => Self::Ended(message["reason"].as_str().unwrap_or("released").into()),
             _ => return None,
@@ -161,7 +159,7 @@ mod tests {
 
     #[test]
     fn reads_control_states() {
-        assert_eq!(ControlState::from_json(&json!({"state": "pending"})), Some(ControlState::Pending));
+        assert_eq!(ControlState::from_json(&json!({"state": "pending"})), None);
         assert_eq!(ControlState::from_json(&json!({"state": "active"})), Some(ControlState::Active));
         assert_eq!(
             ControlState::from_json(&json!({"state": "ended", "reason": "denied"})),

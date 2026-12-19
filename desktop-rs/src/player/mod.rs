@@ -332,7 +332,8 @@ impl Player {
                 vec![request_keyframe()]
             }
             RoomEvent::RemoteControl { slot, state } => {
-                self.remote.on_state(*slot, state, Instant::now());
+                let watching = self.watch.current().map(|stream| stream.slot);
+                self.remote.on_state(*slot, state, watching, Instant::now());
                 Vec::new()
             }
             _ => Vec::new(),
@@ -447,23 +448,17 @@ impl Player {
         self.screen.key()
     }
 
-    /// "Pedir controle" is on offer: a Janja desktop live that isn't this user's.
-    pub fn can_request_remote(&self) -> bool {
-        self.watch.current().is_some_and(|stream| stream.remote_control) && !self.watch.is_self()
-    }
-
-    /// The player's button: asks, cancels the request, or lets go of control.
-    pub fn toggle_remote(&mut self) {
-        if self.remote.status == remote::RemoteStatus::Idle {
-            let Some(slot) = self.watch.current().map(|stream| stream.slot) else {
-                return;
-            };
-            self.remote.asked(slot);
-            self.control.send(json!({"kind": "request-remote-control", "slot": slot}));
-        } else {
+    /// "Soltar controle": gives control back to whoever transmits.
+    pub fn release_remote(&mut self) {
+        if self.remote.status == remote::RemoteStatus::Active {
             self.remote.reset();
             self.control.send(json!({"kind": "release-remote-control"}));
         }
+    }
+
+    /// The viewer list's "Dar controle" / "Tirar controle", once.
+    pub fn take_control_choice(&mut self) -> Option<remote::ControlChoice> {
+        self.remote.choice.take()
     }
 
     pub fn send_remote(&self, event: &crate::remote::RemoteInputEvent) {

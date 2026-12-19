@@ -46,12 +46,7 @@ pub enum PresenterEvent {
     },
     /// The mixes viewers need now besides the full one: (variant id, muted exes, lower case).
     AudioVariants(Vec<(u8, Vec<String>)>),
-    /// A viewer asks to control this PC.
-    RemoteControlRequested {
-        user_id: String,
-        name: Option<String>,
-    },
-    /// Where that request (or the control) stands now.
+    /// Where the control stands now.
     RemoteControlState {
         state: crate::remote::ControlState,
         user_id: String,
@@ -116,10 +111,6 @@ pub fn interpret(message: &Value) -> Option<PresenterEvent> {
             disabled: message["disabled"].as_bool()?,
         },
         "audio-variants" => PresenterEvent::AudioVariants(audio_variants(message)?),
-        "remote-control-requested" => PresenterEvent::RemoteControlRequested {
-            user_id: message["userId"].as_str()?.into(),
-            name: message["name"].as_str().map(Into::into),
-        },
         "remote-control-state" => PresenterEvent::RemoteControlState {
             state: crate::remote::ControlState::from_json(message)?,
             user_id: message["userId"].as_str()?.into(),
@@ -359,10 +350,6 @@ mod tests {
     #[test]
     fn understands_remote_control_messages() {
         use crate::remote::{ControlState, RemoteInputEvent};
-        assert_eq!(
-            interpret(&json!({"kind": "remote-control-requested", "userId": "7", "name": "Ana"})),
-            Some(PresenterEvent::RemoteControlRequested { user_id: "7".into(), name: Some("Ana".into()) })
-        );
         assert_eq!(
             interpret(&json!({"kind": "remote-control-state", "slot": 0, "state": "active", "userId": "7"})),
             Some(PresenterEvent::RemoteControlState { state: ControlState::Active, user_id: "7".into() })

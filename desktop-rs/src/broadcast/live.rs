@@ -95,12 +95,7 @@ pub enum LiveStatus {
     Alert(String),
     /// Ended by the relay, the network or the source; `None` when nothing needs saying.
     Ended(Option<String>),
-    /// A viewer asks to control this PC (Permitir / Recusar).
-    RemoteRequested {
-        user_id: String,
-        name: Option<String>,
-    },
-    /// Where that request or the control stands; `area` is what is shared, for the bar.
+    /// Where the control stands; `area` is what is shared, for the bar.
     RemoteState {
         state: ControlState,
         user_id: String,
@@ -120,7 +115,7 @@ enum Input {
 
 /// What the presenter (or Ctrl+Alt+Esc) decides about remote control.
 enum RemoteCommand {
-    Answer { user_id: String, allow: bool },
+    Grant { user_id: String },
     Release,
     Blocked(Option<ScreenRect>),
 }
@@ -227,12 +222,9 @@ impl Live {
         })
     }
 
-    /// Permitir (`allow`) or Recusar a viewer's request to control this PC.
-    pub fn answer_remote(&self, user_id: &str, allow: bool) {
-        let _ = self.input.send(Input::Remote(RemoteCommand::Answer {
-            user_id: user_id.to_owned(),
-            allow,
-        }));
+    /// "Dar controle": hands `user_id` the mouse and keyboard over the shared area.
+    pub fn grant_remote(&self, user_id: &str) {
+        let _ = self.input.send(Input::Remote(RemoteCommand::Grant { user_id: user_id.to_owned() }));
     }
 
     /// "Tomar de volta".
@@ -382,10 +374,12 @@ impl Session {
                 let _ = inbox.send(Input::Remote(RemoteCommand::Release));
             }));
         } else {
-            if matches!(state, ControlState::Ended(_)) {
-                self.remote.consent.clear();
+            self.remote.consent.ended_for(&user_id);
+            // Moving control to someone else ends it for the one before first: only stop
+            // the injector when it was theirs.
+            if self.remote.controller.as_deref().is_none_or(|controller| controller == user_id) {
+                self.stop_remote();
             }
-            self.stop_remote();
         }
         let area = self.remote.area;
         (self.notify)(LiveStatus::RemoteState { state, user_id, area });
@@ -400,13 +394,9 @@ impl Session {
 
     fn on_remote(&mut self, command: RemoteCommand) {
         match command {
-            RemoteCommand::Answer { user_id, allow } => {
-                if allow {
-                    self.remote.consent.allowed(&user_id);
-                }
-                self.link.control(json!({
-                    "kind": "answer-remote-control", "userId": user_id, "allow": allow,
-                }));
+            RemoteCommand::Grant { user_id } => {
+                self.remote.consent.allowed(&user_id);
+                self.link.control(json!({"kind": "grant-remote-control", "userId": user_id}));
             }
             RemoteCommand::Release => {
                 self.stop_remote();
@@ -502,10 +492,6 @@ impl Session {
             }
             PresenterEvent::ProbeAnswered(id) => self.probe_answered(id),
             PresenterEvent::Dropped => return Some(End::Ended(Some(DROPPED_MESSAGE.into()))),
-            // Wired to the injector and the UI in the next steps of the remote-control work.
-            PresenterEvent::RemoteControlRequested { user_id, name } => {
-                (self.notify)(LiveStatus::RemoteRequested { user_id, name });
-            }
             PresenterEvent::RemoteControlState { state, user_id } => self.remote_state(state, user_id),
             PresenterEvent::RemoteInput(event) => {
                 if let Some(controller) = &self.remote.controller {
