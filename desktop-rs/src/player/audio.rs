@@ -12,11 +12,16 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use super::admin::AudioStats;
 use super::clock::{LEAD_US, MediaClock};
+#[cfg(test)]
+use super::clock::CONTROL_LEAD_US;
 
 /// Opus always decodes at 48 kHz here; the device's own rate is reached by resampling.
 const DECODE_RATE: u32 = 48_000;
-/// `AUDIO_MAX_DRIFT_SECONDS`: queued past this, the sound skips back to `LEAD`.
-const MAX_QUEUED_US: i64 = LEAD_US + 500_000;
+/// `AUDIO_MAX_DRIFT_SECONDS`: queued past this, the sound skips back to the lead. 500 ms
+/// past the usual 300 ms lead, and in proportion to a shorter one.
+fn max_queued_us(lead_us: i64) -> i64 {
+    lead_us * 8 / 3
+}
 /// The longest Opus packet (120 ms) at 48 kHz, per channel.
 const MAX_PACKET_FRAMES: usize = 5760;
 /// `MAX_VOLUME`: the slider goes to 200 %.
@@ -36,6 +41,8 @@ pub struct PcmQueue {
     underruns: u32,
     catch_ups: u32,
     peak: f32,
+    /// How much it holds before playing (the clock's lead).
+    lead_us: i64,
 }
 
 fn frames_to_us(frames: usize) -> i64 {
@@ -57,6 +64,7 @@ impl PcmQueue {
             underruns: 0,
             catch_ups: 0,
             peak: 0.0,
+            lead_us: LEAD_US,
         }
     }
 
@@ -83,9 +91,21 @@ impl PcmQueue {
             self.position = 0.0;
         }
         self.samples.extend(samples);
-        if self.queued_us() > MAX_QUEUED_US {
+        self.catch_up();
+    }
+
+    /// A new lead; a shorter one skips ahead at once.
+    pub fn set_lead(&mut self, lead_us: i64) {
+        if lead_us != self.lead_us {
+            self.lead_us = lead_us;
+            self.catch_up();
+        }
+    }
+
+    fn catch_up(&mut self) {
+        if self.queued_us() > max_queued_us(self.lead_us) {
             // Fell behind (a stall, a sleeping device): skip ahead rather than lag.
-            let excess = self.frames() - us_to_frames(LEAD_US);
+            let excess = self.frames() - us_to_frames(self.lead_us);
             self.drop_frames(excess);
             self.catch_ups += 1;
         }
@@ -107,7 +127,7 @@ impl PcmQueue {
         gain: f32,
     ) -> Option<i64> {
         out.fill(0.0);
-        if !self.playing && self.queued_us() >= LEAD_US {
+        if !self.playing && self.queued_us() >= self.lead_us {
             self.playing = true;
         }
         if !self.playing {
@@ -256,10 +276,10 @@ fn open_output(
     let out_rate = config.sample_rate;
     let mut scratch = Vec::new();
     let fill = move |out: &mut [f32]| {
-        let playing = queue
-            .lock()
-            .ok()
-            .and_then(|mut queue| queue.pull(out, out_channels, out_rate, levels.product()));
+        let playing = queue.lock().ok().and_then(|mut queue| {
+            queue.set_lead(clock.lead_us());
+            queue.pull(out, out_channels, out_rate, levels.product())
+        });
         match playing {
             Some(timestamp_us) => clock.set_audio_position(timestamp_us),
             None => clock.clear_audio(),
@@ -328,8 +348,17 @@ mod tests {
     #[test]
     fn a_backlog_skips_back_to_the_lead() {
         let queue = queue_with(1000);
-        assert!(queue.queued_us() <= MAX_QUEUED_US);
+        assert!(queue.queued_us() <= max_queued_us(LEAD_US));
         assert!(queue.head_us > 0);
+    }
+
+    #[test]
+    fn a_shorter_lead_skips_ahead_at_once() {
+        let mut queue = queue_with(500);
+        queue.set_lead(CONTROL_LEAD_US);
+        assert_eq!(queue.queued_us(), CONTROL_LEAD_US);
+        let mut out = [0f32; 64];
+        assert!(queue.pull(&mut out, 1, DECODE_RATE, 1.0).is_some());
     }
 
     #[test]

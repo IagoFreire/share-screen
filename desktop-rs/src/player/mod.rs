@@ -454,6 +454,16 @@ impl Player {
             self.remote.reset();
             self.control.send(json!({"kind": "release-remote-control"}));
         }
+        self.follow_latency();
+    }
+
+    /// In control, the picture and sound play closer to live so a click shows up sooner.
+    fn follow_latency(&self) {
+        let lead_us = match self.remote.status {
+            remote::RemoteStatus::Active => clock::CONTROL_LEAD_US,
+            remote::RemoteStatus::Idle => clock::LEAD_US,
+        };
+        self.clock.set_lead_us(lead_us);
     }
 
     /// The viewer list's "Dar controle" / "Tirar controle", once.
@@ -470,6 +480,7 @@ impl Player {
     /// Builds or tears down the decoders to match what is watched.
     fn sync(&mut self) {
         self.remote.follow(self.watch.selected);
+        self.follow_latency();
         let watching = self.watch.is_watching() && !self.watch.paused_here;
         let slot = if watching { self.watch.selected } else { None };
         if slot != self.playing {

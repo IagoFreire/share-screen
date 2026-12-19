@@ -7,11 +7,15 @@
 //! keeps its own queue of the same depth and reports what it is playing; the picture
 //! follows that when there is sound, so the two stay together.
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 /// `VIDEO_JITTER_BUFFER_SECONDS` / `AUDIO_JITTER_BUFFER_SECONDS`.
 pub const LEAD_US: i64 = 300_000;
+/// While this viewer controls the presenter's PC: what they do shows up sooner, at the
+/// cost of a stutter now and then on an uneven connection.
+pub const CONTROL_LEAD_US: i64 = 80_000;
 /// `AV_SYNC_PLAUSIBILITY_WINDOW_US`: a sound clock this far from the arrivals is broken.
 const PLAUSIBLE_US: i64 = 5_000_000;
 /// The sound clock counts only while the sound keeps reporting.
@@ -62,12 +66,30 @@ struct State {
     audio: Option<(i64, i64)>,
 }
 
-#[derive(Default)]
 pub struct MediaClock {
     state: Mutex<State>,
+    /// How far behind the fastest trip things play: `LEAD_US`, or `CONTROL_LEAD_US`.
+    lead_us: AtomicI64,
+}
+
+impl Default for MediaClock {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            lead_us: AtomicI64::new(LEAD_US),
+        }
+    }
 }
 
 impl MediaClock {
+    pub fn lead_us(&self) -> i64 {
+        self.lead_us.load(Ordering::Relaxed)
+    }
+
+    pub fn set_lead_us(&self, lead_us: i64) {
+        self.lead_us.store(lead_us, Ordering::Relaxed);
+    }
+
     pub fn observe_arrival(&self, timestamp_us: i64) {
         self.observe_arrival_at(timestamp_us, mono_us());
     }
@@ -103,7 +125,7 @@ impl MediaClock {
 
     fn now_at(&self, now_us: i64) -> Option<i64> {
         let state = self.state.lock().ok()?;
-        let wall = now_us - state.trip.min()? - LEAD_US;
+        let wall = now_us - state.trip.min()? - self.lead_us();
         let audio = state.audio.and_then(|(position, said_at)| {
             let age = now_us - said_at;
             let estimate = position + age;
@@ -124,6 +146,14 @@ mod tests {
         clock.observe_arrival_at(1_000_000, 5_040_000);
         clock.observe_arrival_at(1_016_000, 5_106_000);
         assert_eq!(clock.now_at(5_340_000), Some(1_000_000));
+    }
+
+    #[test]
+    fn a_shorter_lead_plays_closer_to_live() {
+        let clock = MediaClock::default();
+        clock.observe_arrival_at(1_000_000, 5_040_000);
+        clock.set_lead_us(CONTROL_LEAD_US);
+        assert_eq!(clock.now_at(5_340_000), Some(1_220_000));
     }
 
     #[test]
