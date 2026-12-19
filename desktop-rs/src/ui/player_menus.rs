@@ -130,6 +130,25 @@ pub fn text_buttons(ui: &mut Ui, row: &mut Row<'_>, player: &mut Player, anchors
             toggle(ui.ctx(), player, Menu::Sounds);
         }
     }
+    if player.can_request_remote() {
+        use crate::player::remote::RemoteStatus;
+        let status = player.remote.status;
+        let label = match status {
+            RemoteStatus::Idle => "Pedir controle",
+            RemoteStatus::Pending => "Aguardando…",
+            RemoteStatus::Active => "Soltar controle",
+        };
+        let tip = match status {
+            RemoteStatus::Idle => "Pedir para usar o mouse e o teclado de quem transmite",
+            RemoteStatus::Pending => "Cancelar o pedido",
+            RemoteStatus::Active => "Devolver o controle",
+        };
+        let active = status == RemoteStatus::Active;
+        let (_, clicked) = text_button(ui, row, "remote", label, tip, active, false);
+        if clicked {
+            player.toggle_remote();
+        }
+    }
     if !moderates {
         return;
     }

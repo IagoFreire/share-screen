@@ -2,6 +2,7 @@
 //! presenter lets one viewer drive their mouse and keyboard over the shared area.
 
 pub mod area;
+pub mod capture;
 pub mod event;
 pub mod gate;
 pub mod injector;

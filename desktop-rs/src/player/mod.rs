@@ -10,6 +10,7 @@ mod extras;
 pub(crate) mod h264;
 pub mod muted;
 mod receiver;
+pub mod remote;
 mod video;
 pub mod watch;
 
@@ -238,6 +239,7 @@ pub struct Player {
     volume_before_mute: f32,
     live_cooldown_until: Option<Instant>,
     extras: Extras,
+    pub remote: remote::RemoteSession,
 }
 
 impl Player {
@@ -297,6 +299,7 @@ impl Player {
             volume_before_mute: 1.0,
             live_cooldown_until: None,
             extras: Extras::new(hidden, muted),
+            remote: remote::RemoteSession::default(),
         }
     }
 
@@ -327,6 +330,10 @@ impl Player {
             RoomEvent::ViewingResumed => {
                 self.watch.paused_here = false;
                 vec![request_keyframe()]
+            }
+            RoomEvent::RemoteControl { slot, state } => {
+                self.remote.on_state(*slot, state, Instant::now());
+                Vec::new()
             }
             _ => Vec::new(),
         };
@@ -440,8 +447,34 @@ impl Player {
         self.screen.key()
     }
 
+    /// "Pedir controle" is on offer: a Janja desktop live that isn't this user's.
+    pub fn can_request_remote(&self) -> bool {
+        self.watch.current().is_some_and(|stream| stream.remote_control) && !self.watch.is_self()
+    }
+
+    /// The player's button: asks, cancels the request, or lets go of control.
+    pub fn toggle_remote(&mut self) {
+        if self.remote.status == remote::RemoteStatus::Idle {
+            let Some(slot) = self.watch.current().map(|stream| stream.slot) else {
+                return;
+            };
+            self.remote.asked(slot);
+            self.control.send(json!({"kind": "request-remote-control", "slot": slot}));
+        } else {
+            self.remote.reset();
+            self.control.send(json!({"kind": "release-remote-control"}));
+        }
+    }
+
+    pub fn send_remote(&self, event: &crate::remote::RemoteInputEvent) {
+        if self.remote.status == remote::RemoteStatus::Active {
+            self.control.send(json!({"kind": "remote-input", "event": event.to_json()}));
+        }
+    }
+
     /// Builds or tears down the decoders to match what is watched.
     fn sync(&mut self) {
+        self.remote.follow(self.watch.selected);
         let watching = self.watch.is_watching() && !self.watch.paused_here;
         let slot = if watching { self.watch.selected } else { None };
         if slot != self.playing {

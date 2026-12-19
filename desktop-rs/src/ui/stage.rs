@@ -77,6 +77,9 @@ pub fn show(
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         let shown = Rect::from_center_size(rect.center(), size * scale);
         video_paint::paint(ui.painter(), shown, player.key(), picture.upload);
+        if !look.in_grid || look.fullscreen {
+            remote_capture(ui, shown, player);
+        }
     }
 
     if look.shortcuts && player_menus::stats_shortcut(ui) {
@@ -107,6 +110,71 @@ pub fn show(
 }
 
 /// Who is live in this tile, in its top-left corner.
+/// While this viewer controls the presenter's PC: the mouse over the picture and, once
+/// they clicked into it, the keyboard go there. Also the short notice when it ends.
+fn remote_capture(ui: &mut Ui, shown: Rect, player: &mut Player) {
+    use crate::player::remote::RemoteStatus;
+    use crate::remote::RemoteInputEvent;
+    use crate::remote::capture::{modifiers_event, translate};
+
+    let now = std::time::Instant::now();
+    let hint = |ui: &Ui, text: &str| {
+        let font = theme::font(13.0, theme::Weight::Semibold);
+        let galley = ui.painter().layout_no_wrap(text.to_owned(), font, theme::TEXT);
+        let pill = Rect::from_center_size(
+            pos2(shown.center().x, shown.top() + 22.0),
+            galley.size() + vec2(20.0, 10.0),
+        );
+        ui.painter().rect_filled(pill, CornerRadius::same(8), Color32::from_black_alpha(170));
+        ui.painter().galley(pill.min + vec2(10.0, 5.0), galley, theme::TEXT);
+    };
+    if let Some(notice) = player.remote.notice(now) {
+        hint(ui, notice);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+    }
+    if player.remote.status != RemoteStatus::Active {
+        return;
+    }
+    let events = ui.input(|input| input.events.clone());
+    let had_focus = player.remote.keyboard_focus;
+    for event in &events {
+        if let egui::Event::PointerButton { pos, pressed: true, .. } = event {
+            player.remote.keyboard_focus = shown.contains(*pos);
+        }
+    }
+    if had_focus && !player.remote.keyboard_focus {
+        player.send_remote(&modifiers_event(egui::Modifiers::NONE));
+    }
+    let hovered = ui.rect_contains_pointer(shown);
+    let focus = player.remote.keyboard_focus;
+    for event in &events {
+        if matches!(event, egui::Event::MouseWheel { .. }) && !hovered {
+            continue;
+        }
+        for remote in translate(event, shown, focus) {
+            let remote = match remote {
+                RemoteInputEvent::Move { .. } => player.remote.throttle.offer(remote, now),
+                other => Some(other),
+            };
+            if let Some(remote) = remote {
+                player.send_remote(&remote);
+            }
+        }
+    }
+    if let Some(remote) = player.remote.throttle.flush(now) {
+        player.send_remote(&remote);
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+    hint(
+        ui,
+        if focus {
+            "Controlando · clique fora do vídeo para soltar o teclado"
+        } else {
+            "Clique no vídeo para controlar · clique fora para soltar o teclado"
+        },
+    );
+}
+
 fn name_tag(ui: &Ui, rect: Rect, name: &str) {
     let font = theme::font(13.0, Weight::Semibold);
     let galley = ui
