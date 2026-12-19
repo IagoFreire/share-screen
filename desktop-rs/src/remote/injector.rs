@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
     MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY,
+    MOUSEEVENTF_WHEEL, MOUSEINPUT, GetAsyncKeyState, GetKeyState, SendInput, VIRTUAL_KEY, VkKeyScanW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos,
@@ -250,13 +250,63 @@ fn inputs_for(action: &Action) -> Vec<INPUT> {
     }
 }
 
-/// Apps like the new Notepad mix up a burst of characters sent in one SendInput
-/// ("0123456789" came out "6666666789"), so text goes a character per call, a pause apart.
-const BETWEEN_CHARACTERS: Duration = Duration::from_millis(4);
+/// The new Notepad reads a key's character and the Shift state late, while it handles the
+/// key, so a fast burst comes out wrong: Unicode packets repeat the last character ("abc"
+/// as "ccc") and Shift lands on the wrong letter. So each character goes on its own, a
+/// pause apart: on its plain key when the layout types it with no modifier, as a Unicode
+/// packet otherwise (capitals, accents, symbols), so Shift is never pressed.
+const BETWEEN_CHARACTERS: Duration = Duration::from_millis(15);
+const VK_SHIFT: i32 = 0x10;
+const VK_CAPITAL: i32 = 0x14;
 
-/// The UTF-16 units of each character, a surrogate pair kept together.
-fn text_chunks(text: &str) -> Vec<Vec<u16>> {
-    text.chars().map(|c| c.encode_utf16(&mut [0; 2]).to_vec()).collect()
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stroke {
+    Key(u16),
+    /// The UTF-16 units of one character, a surrogate pair kept together.
+    Packet(Vec<u16>),
+}
+
+/// One character's stroke. `layout` is what VkKeyScanW says for it (-1 when no key types
+/// it). A held Shift, or Caps Lock on a letter, would change what the plain key types.
+fn stroke_for(c: char, layout: i16, shift_held: bool, caps_lock: bool) -> Stroke {
+    let vk = (layout as u16) & 0xFF;
+    let modifiers = (layout as u16) >> 8;
+    let plain_key = layout != -1
+        && vk != 0
+        && modifiers == 0
+        && !shift_held
+        && !(caps_lock && c.is_alphabetic());
+    if plain_key {
+        Stroke::Key(vk)
+    } else {
+        Stroke::Packet(c.encode_utf16(&mut [0; 2]).to_vec())
+    }
+}
+
+fn stroke_inputs(stroke: &Stroke) -> Vec<INPUT> {
+    match stroke {
+        Stroke::Key(vk) => vec![key(*vk, 0, KEYBD_EVENT_FLAGS(0)), key(*vk, 0, KEYEVENTF_KEYUP)],
+        Stroke::Packet(units) => units
+            .iter()
+            .map(|&unit| key(0, unit, KEYEVENTF_UNICODE))
+            .chain(units.iter().map(|&unit| key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))
+            .collect(),
+    }
+}
+
+fn type_text(text: &str) {
+    for c in text.chars() {
+        // SAFETY: plain keyboard-state and layout queries on this thread.
+        let (layout, shift_held, caps_lock) = unsafe {
+            (
+                VkKeyScanW(c as u16),
+                GetAsyncKeyState(VK_SHIFT) < 0,
+                GetKeyState(VK_CAPITAL) & 1 != 0,
+            )
+        };
+        send(&stroke_inputs(&stroke_for(c, layout, shift_held, caps_lock)));
+        std::thread::sleep(BETWEEN_CHARACTERS);
+    }
 }
 
 fn send(inputs: &[INPUT]) {
@@ -274,15 +324,7 @@ fn inject(actions: &[Action]) {
             continue;
         };
         send(&std::mem::take(&mut pending));
-        for chunk in text_chunks(text) {
-            let inputs: Vec<INPUT> = chunk
-                .iter()
-                .map(|&unit| key(0, unit, KEYEVENTF_UNICODE))
-                .chain(chunk.iter().map(|&unit| key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))
-                .collect();
-            send(&inputs);
-            std::thread::sleep(BETWEEN_CHARACTERS);
-        }
+        type_text(text);
     }
     send(&pending);
 }
@@ -291,11 +333,28 @@ fn inject(actions: &[Action]) {
 mod tests {
     use super::*;
 
+    // What VkKeyScanW gives on ABNT2: 'a' is 0x41, 'A' 0x141 (Shift), 'ç' 0xBA.
     #[test]
-    fn types_text_one_character_at_a_time() {
-        assert_eq!(
-            text_chunks("aç😀"),
-            vec![vec![0x61], vec![0xE7], vec![0xD83D, 0xDE00]]
-        );
+    fn types_plain_characters_on_their_keys() {
+        assert_eq!(stroke_for('a', 0x41, false, false), Stroke::Key(0x41));
+        assert_eq!(stroke_for('ç', 0xBA, false, false), Stroke::Key(0xBA));
+        assert_eq!(stroke_for('1', 0x31, false, true), Stroke::Key(0x31));
+    }
+
+    #[test]
+    fn never_presses_shift_and_sends_a_packet_instead() {
+        assert_eq!(stroke_for('A', 0x141, false, false), Stroke::Packet(vec![0x41]));
+        assert_eq!(stroke_for('@', 0x132, false, false), Stroke::Packet(vec![0x40]));
+        // A held Shift or Caps Lock would turn the plain key into something else.
+        assert_eq!(stroke_for('a', 0x41, true, false), Stroke::Packet(vec![0x61]));
+        assert_eq!(stroke_for('a', 0x41, false, true), Stroke::Packet(vec![0x61]));
+    }
+
+    #[test]
+    fn sends_a_packet_when_no_plain_key_types_it() {
+        assert_eq!(stroke_for('ã', -1, false, false), Stroke::Packet(vec![0xE3]));
+        // AltGr (Ctrl+Alt) on the layout: never pressed, so no shortcut fires.
+        assert_eq!(stroke_for('€', 0x645, false, false), Stroke::Packet(vec![0x20AC]));
+        assert_eq!(stroke_for('😀', -1, false, false), Stroke::Packet(vec![0xD83D, 0xDE00]));
     }
 }
