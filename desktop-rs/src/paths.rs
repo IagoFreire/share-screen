@@ -19,6 +19,8 @@ pub struct Paths {
     pub player_settings: PathBuf,
     /// `{"muted": [exe]}`: the apps this viewer muted for themself ("Sons").
     pub muted_apps: PathBuf,
+    /// `{"lives": [[presenter, {volume, before_mute}]]}`: each live's sound as left.
+    pub live_audio: PathBuf,
     /// The Transmitir dialog's choices (`broadcast::choice::Choice`).
     pub broadcast_settings: PathBuf,
     /// Microphone, sensitivity, devices and each person's volume (`voice::prefs`).
@@ -43,6 +45,7 @@ impl Paths {
             lol_history: folder.join("lol-history.json"),
             player_settings: folder.join("player.json"),
             muted_apps: folder.join("muted-apps.json"),
+            live_audio: folder.join("live-audio.json"),
             broadcast_settings: folder.join("broadcast.json"),
             voice_settings: folder.join("voice.json"),
             vote_memory: folder.join("vote.json"),

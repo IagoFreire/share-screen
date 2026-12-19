@@ -10,6 +10,7 @@ use tokio::runtime::Handle;
 use super::pip::{PipAction, PipView, PipWindow};
 use super::stage::{self, StageAction, TileLook};
 use super::{Event, Events};
+use crate::player::live_audio::LiveVolumes;
 use crate::player::muted::MutedApps;
 use crate::player::{HiddenWatch, MediaRouter, Player};
 use crate::relay::ActiveBroadcast;
@@ -53,6 +54,7 @@ pub struct Opening<'a> {
     pub token: &'a str,
     pub hidden: &'a HiddenWatch,
     pub muted: &'a MutedApps,
+    pub volumes: &'a LiveVolumes,
 }
 
 #[derive(Default)]
@@ -107,7 +109,11 @@ impl Lives {
             broadcast.slot,
             own,
             (connection.control(), router),
-            (opening.hidden.clone(), opening.muted.clone()),
+            (
+                opening.hidden.clone(),
+                opening.muted.clone(),
+                opening.volumes.clone(),
+            ),
         );
         self.extras.push(ExtraLive {
             id,

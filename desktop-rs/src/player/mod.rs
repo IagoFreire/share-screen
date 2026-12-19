@@ -8,6 +8,7 @@ mod clock;
 mod color;
 mod extras;
 pub(crate) mod h264;
+pub mod live_audio;
 pub mod muted;
 mod receiver;
 pub mod remote;
@@ -29,6 +30,7 @@ use audio::{AudioFeeder, AudioPipeline};
 use clock::{MediaClock, mono_us};
 use extras::Extras;
 pub use extras::HiddenWatch;
+use live_audio::{LiveAudio, LiveVolumes};
 use muted::MutedApps;
 use receiver::{Media, Receiver};
 use video::{Chunk, Hooks, PictureSource, VideoFeeder, VideoPipeline};
@@ -237,6 +239,10 @@ pub struct Player {
     screen: Arc<Screen>,
     volume: f32,
     volume_before_mute: f32,
+    /// Each live's sound as it was left, by presenter.
+    volumes: LiveVolumes,
+    /// Whose live the volume above belongs to.
+    volume_owner: Option<String>,
     live_cooldown_until: Option<Instant>,
     extras: Extras,
     pub remote: remote::RemoteSession,
@@ -249,9 +255,10 @@ impl Player {
         control: ControlSender,
         router: Arc<MediaRouter>,
         hidden: HiddenWatch,
-        muted: MutedApps,
+        settings: (MutedApps, LiveVolumes),
     ) -> Self {
-        Self::with_watch(ctx, Watch::new(user_id), control, router, hidden, muted)
+        let watch = Watch::new(user_id);
+        Self::with_watch(ctx, watch, (control, router), hidden, settings)
     }
 
     /// An extra live in the grid: only `slot` of the room it connects to, ever.
@@ -261,21 +268,19 @@ impl Player {
         slot: u8,
         own: bool,
         connection: (ControlSender, Arc<MediaRouter>),
-        settings: (HiddenWatch, MutedApps),
+        settings: (HiddenWatch, MutedApps, LiveVolumes),
     ) -> Self {
-        let (control, router) = connection;
-        let (hidden, muted) = settings;
+        let (hidden, muted, volumes) = settings;
         let watch = Watch::pinned(user_id, slot, own);
-        Self::with_watch(ctx, watch, control, router, hidden, muted)
+        Self::with_watch(ctx, watch, connection, hidden, (muted, volumes))
     }
 
     fn with_watch(
         ctx: &egui::Context,
         watch: Watch,
-        control: ControlSender,
-        router: Arc<MediaRouter>,
+        (control, router): (ControlSender, Arc<MediaRouter>),
         hidden: HiddenWatch,
-        muted: MutedApps,
+        (muted, volumes): (MutedApps, LiveVolumes),
     ) -> Self {
         let clock = Arc::new(MediaClock::default());
         let control_for_router = control.clone();
@@ -297,6 +302,8 @@ impl Player {
             screen: Arc::new(Screen::new()),
             volume: 1.0,
             volume_before_mute: 1.0,
+            volumes,
+            volume_owner: None,
             live_cooldown_until: None,
             extras: Extras::new(hidden, muted),
             remote: remote::RemoteSession::default(),
@@ -382,13 +389,8 @@ impl Player {
     }
 
     pub fn set_volume(&mut self, volume: f32) {
-        self.volume = volume.clamp(0.0, audio::MAX_VOLUME);
-        if self.volume > 0.0 {
-            self.volume_before_mute = self.volume;
-        }
-        if let Some(audio) = &self.audio {
-            audio.set_volume(self.volume);
-        }
+        self.apply_volume(volume);
+        self.remember_volume();
     }
 
     pub fn toggle_mute(&mut self) {
@@ -398,8 +400,52 @@ impl Player {
             0.0
         };
         let remembered = self.volume_before_mute;
-        self.set_volume(next);
+        self.apply_volume(next);
         self.volume_before_mute = remembered;
+        self.remember_volume();
+    }
+
+    fn apply_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, audio::MAX_VOLUME);
+        if self.volume > 0.0 {
+            self.volume_before_mute = self.volume;
+        }
+        if let Some(audio) = &self.audio {
+            audio.set_volume(self.volume);
+        }
+    }
+
+    /// Keeps this live's sound for the next time it is opened.
+    fn remember_volume(&self) {
+        if let Some(owner) = &self.volume_owner {
+            let audio = LiveAudio {
+                volume: self.volume,
+                before_mute: self.volume_before_mute,
+            };
+            self.volumes.set(owner, audio);
+        }
+    }
+
+    /// Another live on screen: its sound as it was left there, else full volume.
+    fn follow_volume_owner(&mut self, playing: bool) {
+        let owner = self
+            .watch
+            .current()
+            .filter(|_| playing)
+            .and_then(|stream| stream.presenter_id.clone());
+        if owner.is_none() || owner == self.volume_owner {
+            return;
+        }
+        let audio = owner
+            .as_deref()
+            .and_then(|id| self.volumes.get(id))
+            .unwrap_or(LiveAudio {
+                volume: 1.0,
+                before_mute: 1.0,
+            });
+        self.volume_owner = owner;
+        self.apply_volume(audio.volume);
+        self.volume_before_mute = audio.before_mute;
     }
 
     /// "Atualizar": restart the picture from a fresh keyframe.
@@ -497,6 +543,7 @@ impl Player {
                 route.audio = None;
             });
         }
+        self.follow_volume_owner(slot.is_some());
         self.sync_video(slot.is_some() && !self.watch.video_disabled);
         let channels = self
             .watch
