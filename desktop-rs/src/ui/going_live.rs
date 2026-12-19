@@ -155,7 +155,6 @@ impl Broadcasting {
                 return message.map(Notice::Stopped);
             }
             LiveEvent::Status(LiveStatus::RemoteRequested { user_id, name }) => {
-                sounds::play_alert("knock");
                 self.remote.on_requested(user_id, name, std::time::Instant::now());
             }
             LiveEvent::Status(LiveStatus::RemoteState { state, user_id, area }) => {
@@ -163,6 +162,10 @@ impl Broadcasting {
             }
         }
         None
+    }
+
+    pub fn needs_remote_windows(&self) -> bool {
+        self.remote.needs_windows()
     }
 
     fn show_remote(&mut self, ctx: &egui::Context) {

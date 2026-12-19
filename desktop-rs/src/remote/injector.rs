@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Instant;
 
+use std::time::Duration;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
@@ -244,17 +245,57 @@ fn inputs_for(action: &Action) -> Vec<INPUT> {
             }
             vec![key(*vk, 0, flags)]
         }
-        Action::Text(text) => text
-            .encode_utf16()
-            .flat_map(|unit| [key(0, unit, KEYEVENTF_UNICODE), key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])
-            .collect(),
+        // Typed one character at a time by `inject`, never in one batch.
+        Action::Text(_) => Vec::new(),
+    }
+}
+
+/// Apps like the new Notepad mix up a burst of characters sent in one SendInput
+/// ("0123456789" came out "6666666789"), so text goes a character per call, a pause apart.
+const BETWEEN_CHARACTERS: Duration = Duration::from_millis(4);
+
+/// The UTF-16 units of each character, a surrogate pair kept together.
+fn text_chunks(text: &str) -> Vec<Vec<u16>> {
+    text.chars().map(|c| c.encode_utf16(&mut [0; 2]).to_vec()).collect()
+}
+
+fn send(inputs: &[INPUT]) {
+    if !inputs.is_empty() {
+        // SAFETY: `inputs` is a valid slice of initialized INPUT structures.
+        unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
     }
 }
 
 fn inject(actions: &[Action]) {
-    let inputs: Vec<INPUT> = actions.iter().flat_map(inputs_for).collect();
-    if !inputs.is_empty() {
-        // SAFETY: `inputs` is a valid slice of initialized INPUT structures.
-        unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    let mut pending: Vec<INPUT> = Vec::new();
+    for action in actions {
+        let Action::Text(text) = action else {
+            pending.extend(inputs_for(action));
+            continue;
+        };
+        send(&std::mem::take(&mut pending));
+        for chunk in text_chunks(text) {
+            let inputs: Vec<INPUT> = chunk
+                .iter()
+                .map(|&unit| key(0, unit, KEYEVENTF_UNICODE))
+                .chain(chunk.iter().map(|&unit| key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))
+                .collect();
+            send(&inputs);
+            std::thread::sleep(BETWEEN_CHARACTERS);
+        }
+    }
+    send(&pending);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_text_one_character_at_a_time() {
+        assert_eq!(
+            text_chunks("aç😀"),
+            vec![vec![0x61], vec![0xE7], vec![0xD83D, 0xDE00]]
+        );
     }
 }

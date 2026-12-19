@@ -1057,6 +1057,20 @@ impl JanjaApp {
 }
 
 impl eframe::App for JanjaApp {
+    /// Minimized, eframe runs only this: a remote-control prompt or bar still has to show,
+    /// so news is read here and the ui pass is asked for while one is up.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_events();
+        let remote = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.broadcasting.needs_remote_windows());
+        if remote {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         let ctx = ui.ctx().clone();

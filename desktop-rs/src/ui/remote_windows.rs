@@ -77,6 +77,12 @@ impl RemoteUi {
         }
     }
 
+    /// A prompt or the bar is up: they must be drawn even while the main window is
+    /// minimized, where eframe skips the app's ui pass.
+    pub fn needs_windows(&self) -> bool {
+        self.request.is_some() || self.active.is_some()
+    }
+
     /// The live ended: nothing to ask or show anymore.
     pub fn clear(&mut self) {
         self.request = None;
@@ -250,5 +256,17 @@ mod tests {
         assert_eq!(ui.prompt_name(), Some("Alguém"));
         ui.on_state(&ControlState::Ended("expired".into()), "8", Area::Monitor(1));
         assert_eq!(ui.prompt_name(), None);
+    }
+
+    #[test]
+    fn needs_its_windows_drawn_while_asked_or_in_control() {
+        let mut ui = RemoteUi::default();
+        assert!(!ui.needs_windows());
+        ui.on_requested("7".into(), None, Instant::now());
+        assert!(ui.needs_windows());
+        ui.on_state(&ControlState::Active, "7", Area::Monitor(1));
+        assert!(ui.needs_windows());
+        ui.on_state(&ControlState::Ended("released".into()), "7", Area::Monitor(1));
+        assert!(!ui.needs_windows());
     }
 }
