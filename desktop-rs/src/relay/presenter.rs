@@ -46,6 +46,18 @@ pub enum PresenterEvent {
     },
     /// The mixes viewers need now besides the full one: (variant id, muted exes, lower case).
     AudioVariants(Vec<(u8, Vec<String>)>),
+    /// A viewer asks to control this PC.
+    RemoteControlRequested {
+        user_id: String,
+        name: Option<String>,
+    },
+    /// Where that request (or the control) stands now.
+    RemoteControlState {
+        state: crate::remote::ControlState,
+        user_id: String,
+    },
+    /// Input from the viewer in control, already checked by the relay.
+    RemoteInput(crate::remote::RemoteInputEvent),
     /// An `uplink-probe` came back.
     ProbeAnswered(u64),
     /// The relay ended it ("A transmissão foi encerrada: …").
@@ -104,6 +116,17 @@ pub fn interpret(message: &Value) -> Option<PresenterEvent> {
             disabled: message["disabled"].as_bool()?,
         },
         "audio-variants" => PresenterEvent::AudioVariants(audio_variants(message)?),
+        "remote-control-requested" => PresenterEvent::RemoteControlRequested {
+            user_id: message["userId"].as_str()?.into(),
+            name: message["name"].as_str().map(Into::into),
+        },
+        "remote-control-state" => PresenterEvent::RemoteControlState {
+            state: crate::remote::ControlState::from_json(message)?,
+            user_id: message["userId"].as_str()?.into(),
+        },
+        "remote-input" => PresenterEvent::RemoteInput(crate::remote::RemoteInputEvent::from_json(
+            &message["event"],
+        )?),
         "uplink-probe-ack" => PresenterEvent::ProbeAnswered(message["id"].as_u64()?),
         "error" => PresenterEvent::Error(message["message"].as_str().unwrap_or_default().into()),
         _ => return None,
@@ -331,5 +354,23 @@ mod tests {
             interpret(&json!({"kind": "viewer-count", "count": 1})),
             None
         );
+    }
+
+    #[test]
+    fn understands_remote_control_messages() {
+        use crate::remote::{ControlState, RemoteInputEvent};
+        assert_eq!(
+            interpret(&json!({"kind": "remote-control-requested", "userId": "7", "name": "Ana"})),
+            Some(PresenterEvent::RemoteControlRequested { user_id: "7".into(), name: Some("Ana".into()) })
+        );
+        assert_eq!(
+            interpret(&json!({"kind": "remote-control-state", "slot": 0, "state": "active", "userId": "7"})),
+            Some(PresenterEvent::RemoteControlState { state: ControlState::Active, user_id: "7".into() })
+        );
+        assert_eq!(
+            interpret(&json!({"kind": "remote-input", "event": {"t": "move", "x": 0.5, "y": 0.5}})),
+            Some(PresenterEvent::RemoteInput(RemoteInputEvent::Move { x: 0.5, y: 0.5 }))
+        );
+        assert_eq!(interpret(&json!({"kind": "remote-input", "event": {"t": "move", "x": 5, "y": 0}})), None);
     }
 }

@@ -12,6 +12,7 @@ mod paths;
 mod place;
 mod player;
 mod relay;
+mod remote;
 mod server;
 mod sidebar;
 mod ui;

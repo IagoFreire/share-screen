@@ -544,6 +544,7 @@ impl JanjaApp {
             | RoomEvent::Viewers(_)
             | RoomEvent::AudioStatus { .. }
             | RoomEvent::LayerChanged(_)
+            | RoomEvent::RemoteControl { .. }
             | RoomEvent::Disconnected => {}
         }
     }

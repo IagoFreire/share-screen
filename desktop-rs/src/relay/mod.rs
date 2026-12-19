@@ -60,6 +60,9 @@ pub struct StreamInfo {
     /// absent when the presenter can't make mixes without them.
     #[serde(default)]
     pub audio_apps: Option<Vec<String>>,
+    /// The presenter (a Janja desktop live) takes remote-control requests.
+    #[serde(default)]
+    pub remote_control: bool,
 }
 
 /// One simulcast version of a broadcast; layer 0 is the best (`LayerInfo`).

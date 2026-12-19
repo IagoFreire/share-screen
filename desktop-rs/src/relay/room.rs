@@ -48,6 +48,11 @@ pub enum RoomEvent {
         slot: u8,
         status: Option<AppAudioStatus>,
     },
+    /// Where this viewer's remote-control request for `slot` stands.
+    RemoteControl {
+        slot: u8,
+        state: crate::remote::ControlState,
+    },
     /// The simulcast version the relay now sends.
     LayerChanged(u8),
     RoomFull,
@@ -178,6 +183,10 @@ pub fn interpret(message: &Value) -> Option<RoomEvent> {
         "audio-status" => Some(RoomEvent::AudioStatus {
             slot: u8::try_from(message["slot"].as_u64()?).ok()?,
             status: serde_json::from_value(message["status"].clone()).ok()?,
+        }),
+        "remote-control-state" => Some(RoomEvent::RemoteControl {
+            slot: u8::try_from(message["slot"].as_u64()?).ok()?,
+            state: crate::remote::ControlState::from_json(message)?,
         }),
         "layer-changed" => Some(RoomEvent::LayerChanged(
             u8::try_from(message["layer"].as_u64()?).ok()?,
@@ -356,5 +365,21 @@ mod tests {
         };
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].room_id, "1");
+    }
+
+    #[test]
+    fn reads_remote_control_for_the_viewer() {
+        use crate::remote::ControlState;
+        let joined = interpret(&json!({"kind": "joined", "isAdmin": false, "viewerCount": 1,
+            "streams": [{"slot": 1, "presenterId": "9", "audio": null, "remoteControl": true},
+                        {"slot": 2, "presenterId": "8", "audio": null}]}));
+        let Some(RoomEvent::Joined { streams, .. }) = joined else { panic!("{joined:?}") };
+        assert!(streams[0].remote_control);
+        assert!(!streams[1].remote_control);
+        assert_eq!(
+            interpret(&json!({"kind": "remote-control-state", "slot": 1, "state": "ended",
+                "userId": "5", "reason": "busy"})),
+            Some(RoomEvent::RemoteControl { slot: 1, state: ControlState::Ended("busy".into()) })
+        );
     }
 }

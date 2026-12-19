@@ -245,11 +245,7 @@ impl Session {
             .audio
             .as_ref()
             .map(|_| json!({"sampleRate": SAMPLE_RATE, "channels": CHANNELS}));
-        let mut message = json!({
-            "kind": "start-presenting",
-            "presenterId": user_id,
-            "audio": audio,
-        });
+        let mut message = start_presenting(user_id, audio);
         if self.audio.as_ref().is_some_and(Sound::makes_variants) {
             message["audioVariants"] = json!(true);
         }
@@ -381,6 +377,10 @@ impl Session {
             }
             PresenterEvent::ProbeAnswered(id) => self.probe_answered(id),
             PresenterEvent::Dropped => return Some(End::Ended(Some(DROPPED_MESSAGE.into()))),
+            // Wired to the injector and the UI in the next steps of the remote-control work.
+            PresenterEvent::RemoteControlRequested { .. }
+            | PresenterEvent::RemoteControlState { .. }
+            | PresenterEvent::RemoteInput(_) => {}
         }
         None
     }
@@ -494,5 +494,28 @@ impl Session {
             // The helper stopped: the live goes on without sound.
             AudioOutput::Ended => self.audio = None,
         }
+    }
+}
+
+/// What every desktop live announces; a desktop presenter can always be controlled
+/// remotely (only after the presenter allows it, see crate::remote).
+fn start_presenting(user_id: &str, audio: Option<Value>) -> Value {
+    json!({
+        "kind": "start-presenting",
+        "presenterId": user_id,
+        "audio": audio,
+        "remoteControl": true,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_desktop_live_takes_remote_control_requests() {
+        let message = start_presenting("7", None);
+        assert_eq!(message["kind"], "start-presenting");
+        assert_eq!(message["remoteControl"], true);
     }
 }

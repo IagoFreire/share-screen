@@ -368,6 +368,7 @@ mod tests {
             gain: None,
             layers: None,
             audio_apps: None,
+            remote_control: false,
         }
     }
 
