@@ -186,6 +186,18 @@ pub fn confirm(
     confirm_label: &str,
     cancel_label: &str,
 ) -> Option<bool> {
+    confirm_as(ctx, area, title, text, (confirm_label, ButtonKind::Danger), cancel_label)
+}
+
+/// `confirm` with the confirm button's look chosen (Primary for a plain yes).
+pub fn confirm_as(
+    ctx: &egui::Context,
+    area: Rect,
+    title: &str,
+    text: &str,
+    (confirm_label, confirm_kind): (&str, ButtonKind),
+    cancel_label: &str,
+) -> Option<bool> {
     let (answer, _) = show_modal(ctx, "confirm", area, |ui| {
         let width = SMALL_WIDTH.min(area.width() - 2.0 * BACKDROP_PADDING);
         let text_width = width - 2.0 * HEAD_PADDING_X;
@@ -219,7 +231,7 @@ pub fn confirm(
             pos2(confirm_rect.left() - 10.0 - cancel_width, row.top()),
             vec2(cancel_width, BUTTON_HEIGHT),
         );
-        if button(ui, confirm_rect, confirm_label, ButtonKind::Danger, true) {
+        if button(ui, confirm_rect, confirm_label, confirm_kind, true) {
             Some(true)
         } else if button(ui, cancel_rect, cancel_label, ButtonKind::Ghost, true) {
             Some(false)

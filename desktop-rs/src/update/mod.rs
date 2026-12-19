@@ -1,11 +1,13 @@
 //! The app updating itself from the GitHub Releases (electron-updater + updates.ts): a
 //! check at startup and from the title bar's button, the newer installer downloaded by
-//! itself and checked against GitHub's hash, then "Reiniciar e instalar".
+//! itself and checked against GitHub's hash, then "Reiniciar e instalar" -- or, if the
+//! app is closed first, offered again when it next opens (`pending`).
 
 mod github;
+mod pending;
 mod tracker;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
@@ -34,11 +36,14 @@ pub struct Updater {
     repaint: Repaint,
     /// Only an installed copy has something to update (`app.isPackaged`).
     supported: bool,
+    /// The app's folder, where a downloaded update is remembered for the next launch.
+    folder: PathBuf,
 }
 
 impl Updater {
     /// Checks once at startup when installed.
-    pub fn start(runtime: Handle, supported: bool, repaint: Repaint) -> Self {
+    /// An update downloaded last time is ready at once, with nothing to check.
+    pub fn start(runtime: Handle, supported: bool, folder: PathBuf, repaint: Repaint) -> Self {
         let tracker = Arc::new(Mutex::new(Tracker::default()));
         let updater = Self {
             tracker,
@@ -46,9 +51,34 @@ impl Updater {
             runtime,
             repaint,
             supported,
+            folder,
         };
-        updater.check();
+        match updater.waiting() {
+            Some((version, installer)) => {
+                if let Ok(mut slot) = updater.installer.lock() {
+                    *slot = Some(installer);
+                }
+                updater.change(|tracker| tracker.downloaded(&version));
+            }
+            None => updater.check(),
+        }
         updater
+    }
+
+    fn waiting(&self) -> Option<(String, PathBuf)> {
+        if !self.supported {
+            return None;
+        }
+        let current = semver::Version::parse(VERSION).ok()?;
+        pending::waiting(&self.folder, &current)
+    }
+
+    /// The version downloaded and ready to install, for the popup at startup.
+    pub fn ready_version(&self) -> Option<String> {
+        match self.status() {
+            UpdateStatus::Ready { version } => Some(version),
+            _ => None,
+        }
     }
 
     pub fn status(&self) -> UpdateStatus {
@@ -123,6 +153,7 @@ impl Updater {
             let _ = tokio::fs::remove_file(&path).await;
             anyhow::bail!("the installer's hash does not match the release's");
         }
+        pending::remember(&self.folder, &version, &path, &found.sha256);
         if let Ok(mut installer) = self.installer.lock() {
             *installer = Some(path);
         }
@@ -135,15 +166,16 @@ impl Updater {
         let Some(path) = self.installer.lock().ok().and_then(|i| i.clone()) else {
             return false;
         };
-        match std::process::Command::new(&path)
-            .args(INSTALLER_ARGS)
-            .spawn()
-        {
-            Ok(_) => true,
-            Err(error) => {
-                eprintln!("Starting the installer failed: {error}");
-                false
-            }
+        run_installer(&path)
+    }
+}
+
+fn run_installer(path: &Path) -> bool {
+    match std::process::Command::new(path).args(INSTALLER_ARGS).spawn() {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("Starting the installer failed: {error}");
+            false
         }
     }
 }

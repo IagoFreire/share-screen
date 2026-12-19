@@ -208,6 +208,8 @@ pub struct JanjaApp {
     votes: VoteMemory,
     /// "Novidades", once the app is open after an update.
     whats_new: Option<WhatsNew>,
+    /// An update downloaded before this launch: the popup asking to install it now.
+    update_offer: Option<String>,
     /// "Compactar vídeo": its work goes on while other pages are open.
     compress: Compressor,
     compress_open: bool,
@@ -265,8 +267,10 @@ impl JanjaApp {
         let updater = Updater::start(
             runtime.clone(),
             install::is_installed(),
+            paths.folder.clone(),
             Arc::new(move || repaint.request_repaint()),
         );
+        let update_offer = updater.ready_version();
 
         Self {
             session,
@@ -295,6 +299,7 @@ impl JanjaApp {
             pending_login,
             votes,
             whats_new,
+            update_offer,
             compress,
             compress_open: false,
         }
@@ -894,6 +899,36 @@ impl JanjaApp {
             self.tile_action(ui.ctx(), action);
         }
         self.show_broadcasting(ui.ctx(), rect);
+        self.show_update_offer(ui.ctx(), rect);
+    }
+
+    /// "Atualização pronta" when the app opens with an update already downloaded, after
+    /// the Novidades: "Atualizar" installs it now, "Depois" asks again next launch.
+    fn show_update_offer(&mut self, ctx: &egui::Context, area: Rect) {
+        if self.whats_new.is_some() {
+            return;
+        }
+        let Some(version) = self.update_offer.clone() else {
+            return;
+        };
+        let text = format!(
+            "A versão {version} da Janja já baixou. A Janja fecha, instala e abre de novo; se estiver transmitindo, a live acaba."
+        );
+        match dialog::confirm_as(
+            ctx,
+            area,
+            "Atualização pronta",
+            &text,
+            ("Atualizar", dialog::ButtonKind::Primary),
+            "Depois",
+        ) {
+            Some(true) => {
+                self.update_offer = None;
+                self.install_update(ctx);
+            }
+            Some(false) => self.update_offer = None,
+            None => {}
+        }
     }
 
     /// The Transmitir dialog and the leave question, over the logged-in layout.
