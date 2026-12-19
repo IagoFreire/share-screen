@@ -29,6 +29,8 @@ interface PresenterSlot {
   audioApps: string[];
   /** The mixes it was last told to make, besides variant 0. */
   variants: AudioVariant[];
+  /** It takes remote-control requests (StreamInfo.remoteControl). */
+  remoteControl: boolean;
 }
 
 /**
@@ -78,7 +80,13 @@ export class Room {
         ...(this.isPaused(slot) ? { paused: true } : {}),
         ...(presenter.gain !== 1 ? { gain: presenter.gain } : {}),
         ...(presenter.audioVariants ? { audioApps: presenter.audioApps } : {}),
+        ...(presenter.remoteControl ? { remoteControl: true } : {}),
       }));
+  }
+
+  setRemoteControl(slot: number, remoteControl: boolean): void {
+    const presenter = this.presenters.get(slot);
+    if (presenter) presenter.remoteControl = remoteControl;
   }
 
   /** Records the apps in the broadcast's sound. Returns false when nothing changed. */
@@ -193,6 +201,7 @@ export class Room {
       audioVariants: audioVariants && audioParams !== null,
       audioApps: [],
       variants: [],
+      remoteControl: false,
     };
     const existing = this.slotOf(ws);
     if (existing !== null) {

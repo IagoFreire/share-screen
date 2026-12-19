@@ -39,6 +39,7 @@ import { countSpectators, listRoomPeople } from "./viewerList.js";
 import { canPresentIn, specialRoomAccess } from "./roomAccess.js";
 import { openTransmitInDesktop, voiceRoomLives } from "../voice/voiceServer.js";
 import { liveAlerts } from "../push/liveAlerts.js";
+import { createRemoteControlRelay, type RemoteControlRelay } from "./remoteControlRelay.js";
 
 /** The frame header carries the layer in 2 bits. */
 const MAX_LAYERS = 4;
@@ -121,6 +122,40 @@ interface ConnectionState {
 }
 
 const connectionState = new WeakMap<WebSocket, ConnectionState>();
+
+/** Who may drive each presenter's PC, per room (see remoteControlRelay.ts). */
+const remoteControls = new WeakMap<Room, RemoteControlRelay<WebSocket>>();
+
+function remoteControlOf(room: Room): RemoteControlRelay<WebSocket> {
+  let relay = remoteControls.get(room);
+  if (!relay) {
+    relay = createRemoteControlRelay<WebSocket>({
+      send,
+      presenterOf: (slot) => room.getPresenter(slot)?.ws,
+      slotPresentedBy: (ws) => room.slotOf(ws),
+      requesterOf: (ws) => {
+        const state = connectionState.get(ws);
+        if (!state?.userId) return null;
+        return {
+          conn: ws,
+          userId: state.userId,
+          verified: state.isVerified,
+          watchingSlot: state.selectedSlot,
+          spectatorOnly: state.spectatorOnly,
+          hidden: state.hidden,
+          isPresenterOfSlot: room.slotOf(ws) !== null || room.slotOfUser(state.userId) === state.selectedSlot,
+        };
+      },
+      resolveName: (userId) => resolveUserName(userId),
+      now: () => Date.now(),
+      schedule: (fn, delayMs) => {
+        setTimeout(fn, delayMs).unref();
+      },
+    });
+    remoteControls.set(room, relay);
+  }
+  return relay;
+}
 
 function getState(ws: WebSocket): ConnectionState {
   let state = connectionState.get(ws);
@@ -653,6 +688,9 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
       state.presenterSlot = slot;
       // A presenting socket stops being a viewer: it never watches its own stream.
       room.removeViewer(ws);
+      const takesRemoteControl = message.remoteControl === true;
+      room.setRemoteControl(slot, takesRemoteControl);
+      remoteControlOf(room).setAvailable(slot, takesRemoteControl);
 
       send(ws, { kind: "presenting-started", slot });
       // Tells the new presenter right away whether anyone is watching yet.
@@ -705,12 +743,34 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
 
       const slot = message.slot;
       if (slot !== null && !Number.isInteger(slot)) return;
+      // Control of a live lasts only while its controller keeps watching it.
+      if (slot !== state.selectedSlot) remoteControlOf(room).onConnGone(ws);
       state.selectedSlot = slot;
       state.ownPreview = slot !== null && message.preview === true;
       state.autoLayer = null; // the new broadcast's "auto" starts over from its best layer
       announceLayer(ws, state, room); // new stream, decoder starts cold
       refreshAudiences(room); // the old broadcast may have lost its last viewer, the new one gained one
       sendAudioStatusTo(ws, state, room);
+      return;
+    }
+
+    case "request-remote-control":
+    case "answer-remote-control":
+    case "release-remote-control":
+    case "remote-input": {
+      if (!state.roomId) return;
+      const room = roomManager.getRoom(state.roomId);
+      if (!room) return;
+      const remote = remoteControlOf(room);
+      if (message.kind === "request-remote-control") {
+        if (Number.isInteger(message.slot)) remote.onRequest(ws, message.slot);
+      } else if (message.kind === "answer-remote-control") {
+        if (typeof message.userId === "string") remote.onAnswer(ws, message.userId, message.allow === true);
+      } else if (message.kind === "release-remote-control") {
+        remote.onRelease(ws);
+      } else {
+        remote.onInput(ws, message.event);
+      }
       return;
     }
 
@@ -914,6 +974,7 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
  * so they pick the picture back up if that presenter returns.
  */
 function handleSlotWentAway(room: Room, freedSlot: number): void {
+  remoteControlOf(room).onSlotGone(freedSlot);
   const remaining = room.streams;
   const fallback = remaining[0]?.slot ?? null;
 
@@ -941,6 +1002,7 @@ export function handleClose(ws: WebSocket): void {
 
   const room = roomManager.getRoom(state.roomId);
   if (room) {
+    remoteControlOf(room).onConnGone(ws);
     const freed = room.clearSlotFor(ws);
     if (freed !== null) {
       handleSlotWentAway(room, freed);
