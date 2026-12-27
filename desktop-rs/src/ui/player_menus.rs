@@ -131,13 +131,6 @@ pub fn text_buttons(ui: &mut Ui, row: &mut Row<'_>, player: &mut Player, anchors
             toggle(ui.ctx(), player, Menu::Sounds);
         }
     }
-    if player.can_take_remote() {
-        let tip = "Controlar o PC de quem transmite, sem precisar que a pessoa permita (só admin)";
-        let (_, clicked) = text_button(ui, row, "take-remote", "Assumir controle", tip, false, false);
-        if clicked {
-            player.take_remote();
-        }
-    }
     if player.remote.status == crate::player::remote::RemoteStatus::Active {
         let tip = "Devolver o controle a quem transmite";
         let (_, clicked) = text_button(ui, row, "remote", "Soltar controle", tip, true, false);

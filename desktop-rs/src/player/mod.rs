@@ -517,20 +517,6 @@ impl Player {
         self.remote.choice.take()
     }
 
-    /// An admin watching a live that offers remote control and not already in control of it.
-    pub fn can_take_remote(&self) -> bool {
-        self.remote.status == remote::RemoteStatus::Idle
-            && self.can_moderate()
-            && self.watch.current().is_some_and(|stream| stream.remote_control)
-    }
-
-    /// An admin takes control at once, with no "Dar controle" from whoever transmits.
-    pub fn take_remote(&self) {
-        if self.can_take_remote() {
-            self.control.send(json!({"kind": "take-remote-control"}));
-        }
-    }
-
     pub fn send_remote(&self, event: &crate::remote::RemoteInputEvent) {
         if self.remote.status == remote::RemoteStatus::Active {
             self.control.send(json!({"kind": "remote-input", "event": event.to_json()}));

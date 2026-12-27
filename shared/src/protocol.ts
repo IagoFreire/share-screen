@@ -531,12 +531,6 @@ export type ControlMessage =
    * at once, and whoever had it loses it.
    */
   | { kind: "grant-remote-control"; userId: string }
-  /**
-   * Admin viewer -> server: take control of the live they watch, without the presenter
-   * handing it over (the presenter often can't find "Dar controle"). The server checks the
-   * sender is an admin; the presenter is told with `admin: true` so it accepts it.
-   */
-  | { kind: "take-remote-control" }
   /** Presenter ("Tomar de volta") or viewer ("Soltar controle") -> server. */
   | { kind: "release-remote-control" }
   /** Server -> the presenter and the viewer handed control. */
@@ -547,8 +541,6 @@ export type ControlMessage =
       userId: string;
       name?: string | null;
       reason?: RemoteControlEndReason;
-      /** An admin took control themselves: the presenter accepts without a local grant. */
-      admin?: boolean;
     }
   /** Viewer -> server -> presenter, forwarded only from the allowed connection. */
   | { kind: "remote-input"; event: RemoteInputEvent }

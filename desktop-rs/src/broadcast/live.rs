@@ -357,13 +357,7 @@ impl Session {
         }
     }
 
-    fn remote_state(&mut self, state: ControlState, user_id: String, admin: bool) {
-        // An admin may take control without this presenter clicking "Dar controle" (the person
-        // being helped often can't find it). The relay vouches for the admin, so record consent
-        // here and let the usual checks pass.
-        if state == ControlState::Active && admin {
-            self.remote.consent.allowed(&user_id);
-        }
+    fn remote_state(&mut self, state: ControlState, user_id: String) {
         if state == ControlState::Active && !self.remote.consent.permits(&user_id) {
             // Not who this presenter allowed here: refuse it, whatever the relay says.
             self.stop_remote();
@@ -498,9 +492,7 @@ impl Session {
             }
             PresenterEvent::ProbeAnswered(id) => self.probe_answered(id),
             PresenterEvent::Dropped => return Some(End::Ended(Some(DROPPED_MESSAGE.into()))),
-            PresenterEvent::RemoteControlState { state, user_id, admin } => {
-                self.remote_state(state, user_id, admin)
-            }
+            PresenterEvent::RemoteControlState { state, user_id } => self.remote_state(state, user_id),
             PresenterEvent::RemoteInput(event) => {
                 if let Some(controller) = &self.remote.controller {
                     self.remote.injector.push(controller, event);
