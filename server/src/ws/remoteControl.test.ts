@@ -113,6 +113,59 @@ describe("remote control state", () => {
   });
 });
 
+describe("admin takes control", () => {
+  it("starts control at once, telling the presenter it was an admin takeover", () => {
+    const rc = setup();
+    const active = rc.take(SLOT, PRESENTER, "a", "user-a", room);
+    expect(active.map((c) => [c.to, c.state, c.toPresenter, c.admin])).toEqual([
+      [PRESENTER, "active", true, true],
+      ["a", "active", false, undefined],
+    ]);
+    expect(rc.canForward(SLOT, "a")).toBe(true);
+    expect(rc.holderOf(SLOT)).toBe("user-a");
+  });
+
+  it("takes control from whoever had it", () => {
+    const rc = setup();
+    rc.grant(SLOT, PRESENTER, "user-a", room);
+    const moved = rc.take(SLOT, PRESENTER, "b", "user-b", room);
+    expect(moved.map((c) => [c.to, c.state, c.reason])).toEqual([
+      [PRESENTER, "ended", "released"],
+      ["a", "ended", "released"],
+      [PRESENTER, "active", undefined],
+      ["b", "active", undefined],
+    ]);
+    expect(rc.canForward(SLOT, "b")).toBe(true);
+  });
+
+  it("does nothing when the live isn't offering control", () => {
+    const rc = createRemoteControl<Conn>();
+    expect(rc.take(SLOT, PRESENTER, "a", "user-a", room)).toEqual([]);
+  });
+
+  it("does nothing when the taker isn't watching that live", () => {
+    const rc = setup();
+    const away = [viewer("a", { watchingSlot: 7 })];
+    expect(rc.take(SLOT, PRESENTER, "a", "user-a", away)).toEqual([]);
+  });
+
+  it("lets a hidden admin take control", () => {
+    const rc = setup();
+    const hidden = [viewer("a", { hidden: true })];
+    const active = rc.take(SLOT, PRESENTER, "a", "user-a", hidden);
+    expect(active.map((c) => [c.to, c.state])).toEqual([
+      [PRESENTER, "active"],
+      ["a", "active"],
+    ]);
+  });
+
+  it("does nothing when the taker already holds control", () => {
+    const rc = setup();
+    rc.take(SLOT, PRESENTER, "a", "user-a", room);
+    expect(rc.take(SLOT, PRESENTER, "a", "user-a", room)).toEqual([]);
+  });
+});
+
 describe("viewer list marks", () => {
   it("marks who can be handed control of the live they watch, and who has it", () => {
     const rc = setup();

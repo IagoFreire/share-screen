@@ -50,6 +50,8 @@ pub enum PresenterEvent {
     RemoteControlState {
         state: crate::remote::ControlState,
         user_id: String,
+        /// An admin took control without the presenter's "Dar controle": accept it anyway.
+        admin: bool,
     },
     /// Input from the viewer in control, already checked by the relay.
     RemoteInput(crate::remote::RemoteInputEvent),
@@ -114,6 +116,7 @@ pub fn interpret(message: &Value) -> Option<PresenterEvent> {
         "remote-control-state" => PresenterEvent::RemoteControlState {
             state: crate::remote::ControlState::from_json(message)?,
             user_id: message["userId"].as_str()?.into(),
+            admin: message["admin"].as_bool().unwrap_or(false),
         },
         "remote-input" => PresenterEvent::RemoteInput(crate::remote::RemoteInputEvent::from_json(
             &message["event"],
@@ -352,7 +355,11 @@ mod tests {
         use crate::remote::{ControlState, RemoteInputEvent};
         assert_eq!(
             interpret(&json!({"kind": "remote-control-state", "slot": 0, "state": "active", "userId": "7"})),
-            Some(PresenterEvent::RemoteControlState { state: ControlState::Active, user_id: "7".into() })
+            Some(PresenterEvent::RemoteControlState { state: ControlState::Active, user_id: "7".into(), admin: false })
+        );
+        assert_eq!(
+            interpret(&json!({"kind": "remote-control-state", "slot": 0, "state": "active", "userId": "7", "admin": true})),
+            Some(PresenterEvent::RemoteControlState { state: ControlState::Active, user_id: "7".into(), admin: true })
         );
         assert_eq!(
             interpret(&json!({"kind": "remote-input", "event": {"t": "move", "x": 0.5, "y": 0.5}})),

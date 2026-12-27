@@ -764,6 +764,7 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
     }
 
     case "grant-remote-control":
+    case "take-remote-control":
     case "release-remote-control":
     case "remote-input": {
       if (!state.roomId) return;
@@ -772,6 +773,10 @@ function handleControlMessage(ws: WebSocket, message: ControlMessage): void {
       const remote = remoteControlOf(room);
       if (message.kind === "grant-remote-control") {
         if (typeof message.userId === "string") remote.onGrant(ws, message.userId);
+      } else if (message.kind === "take-remote-control") {
+        // Only an admin may take control without the presenter granting it. Re-checked here
+        // against the server's admin list, never the isAdmin the client was told at join.
+        if (isAdmin(state.userId)) remote.onTake(ws);
       } else if (message.kind === "release-remote-control") {
         remote.onRelease(ws);
       } else {

@@ -52,6 +52,26 @@ describe("remote control in the relay", () => {
     expect(h.to("presenter")).toContainEqual({ kind: "remote-input", event: move });
   });
 
+  it("lets an admin viewer take control themselves, telling the presenter it was a takeover", () => {
+    const h = harness();
+    h.addViewer("a");
+    h.relay.setAvailable(SLOT, true);
+    h.relay.onTake("a");
+    expect(h.to("presenter")).toEqual([
+      { kind: "remote-control-state", slot: SLOT, state: "active", userId: "user-a", admin: true },
+    ]);
+    expect(h.to("a")).toEqual([{ kind: "remote-control-state", slot: SLOT, state: "active", userId: "user-a" }]);
+    h.relay.onInput("a", move);
+    expect(h.to("presenter")).toContainEqual({ kind: "remote-input", event: move });
+  });
+
+  it("ignores a take from someone the relay doesn't know as a viewer", () => {
+    const h = harness();
+    h.relay.setAvailable(SLOT, true);
+    h.relay.onTake("ghost");
+    expect(h.sent).toEqual([]);
+  });
+
   it("ignores a grant from anyone but the presenter, and input from anyone but the chosen viewer", () => {
     const h = harness();
     h.addViewer("a");

@@ -29,6 +29,8 @@ export interface RemoteControlPorts<C> {
 export interface RemoteControlRelay<C> {
   setAvailable(slot: number, available: boolean): void;
   onGrant(conn: C, userId: string): void;
+  /** An admin viewer takes control of the live they watch, no presenter grant needed. */
+  onTake(conn: C): void;
   /** The viewer list's people, marked for "Dar controle" (see markControl). */
   markPeople<P extends { userId: string | null; slot: number | null }>(people: P[]): Array<P & ControlMarks>;
   onRelease(conn: C): void;
@@ -49,6 +51,7 @@ export function createRemoteControlRelay<C>(ports: RemoteControlPorts<C>): Remot
         state: change.state,
         userId: change.userId,
         ...(change.reason ? { reason: change.reason } : {}),
+        ...(change.admin ? { admin: true } : {}),
       });
       if (change.state === "ended" && !change.toPresenter) limiters.delete(change.to);
     }
@@ -65,6 +68,15 @@ export function createRemoteControlRelay<C>(ports: RemoteControlPorts<C>): Remot
     onGrant(conn, userId) {
       const slot = ports.slotPresentedBy(conn);
       if (slot !== null) deliver(control.grant(slot, conn, userId, ports.viewers()));
+    },
+
+    onTake(conn) {
+      const requester = ports.requesterOf(conn);
+      const slot = requester?.watchingSlot ?? null;
+      if (!requester || slot === null) return;
+      const presenter = ports.presenterOf(slot);
+      if (presenter === undefined) return;
+      deliver(control.take(slot, presenter, conn, requester.userId, ports.viewers()));
     },
 
     markPeople: (people) => markControl(people, ports.viewers(), control),

@@ -26,6 +26,8 @@ export interface RemoteControlChange<C> {
   userId: string;
   reason?: RemoteControlEndReason;
   toPresenter: boolean;
+  /** An admin took control themselves: the presenter is told to accept without a grant. */
+  admin?: boolean;
 }
 
 interface Holder<C> {
@@ -42,6 +44,8 @@ export interface RemoteControl<C> {
   setAvailable(slot: number, available: boolean): void;
   /** The presenter hands control to one viewer, taking it from whoever had it. */
   grant(slot: number, presenter: C, userId: string, candidates: Requester<C>[]): RemoteControlChange<C>[];
+  /** An admin viewer takes control of the live they watch, without the presenter handing it over. */
+  take(slot: number, presenter: C, conn: C, userId: string, candidates: Requester<C>[]): RemoteControlChange<C>[];
   releaseByPresenter(slot: number): RemoteControlChange<C>[];
   releaseByConn(conn: C): RemoteControlChange<C>[];
   connGone(conn: C): RemoteControlChange<C>[];
@@ -90,6 +94,17 @@ export function canReceiveControl<C>(viewer: Requester<C>, slot: number): boolea
   );
 }
 
+/**
+ * Whether `viewer` may take control of `slot` themselves. Like canReceiveControl, but a hidden
+ * admin is allowed: taking control reveals them on the presenter's red bar anyway. The caller
+ * (the relay) checks that the viewer is an admin before using this.
+ */
+export function canTakeControl<C>(viewer: Requester<C>, slot: number): boolean {
+  return (
+    viewer.verified && !viewer.spectatorOnly && !viewer.isPresenterOfSlot && viewer.watchingSlot === slot
+  );
+}
+
 export function createRemoteControl<C>(): RemoteControl<C> {
   /** Only lives that announced remoteControl have an entry. */
   const slots = new Map<number, SlotState<C>>();
@@ -100,10 +115,13 @@ export function createRemoteControl<C>(): RemoteControl<C> {
     holder: Holder<C>,
     next: RemoteControlStateName,
     reason?: RemoteControlEndReason,
+    admin?: boolean,
   ): RemoteControlChange<C>[] {
     const changes: RemoteControlChange<C>[] = [];
     const base = { slot, state: next, userId: holder.userId, ...(reason ? { reason } : {}) };
-    if (state.presenter !== null) changes.push({ ...base, to: state.presenter, toPresenter: true });
+    if (state.presenter !== null) {
+      changes.push({ ...base, to: state.presenter, toPresenter: true, ...(admin ? { admin: true } : {}) });
+    }
     changes.push({ ...base, to: holder.conn, toPresenter: false });
     return changes;
   }
@@ -146,6 +164,18 @@ export function createRemoteControl<C>(): RemoteControl<C> {
       const changes = end(slot, "released");
       state.holder = { conn: viewer.conn, userId };
       return [...changes, ...both(slot, state, state.holder, "active")];
+    },
+
+    take(slot, presenter, conn, userId, candidates) {
+      const state = slots.get(slot);
+      if (!state) return []; // the live isn't offering control: nothing to take
+      const viewer = candidates.find((c) => c.conn === conn && canTakeControl(c, slot));
+      if (!viewer) return [];
+      if (state.holder?.conn === conn) return []; // already in control
+      state.presenter = presenter;
+      const changes = end(slot, "released");
+      state.holder = { conn, userId };
+      return [...changes, ...both(slot, state, state.holder, "active", undefined, true)];
     },
 
     releaseByPresenter: (slot) => end(slot, "released"),
