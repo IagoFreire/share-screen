@@ -21,6 +21,12 @@ const CLOSE: &str = "Entendi";
 /// What each version brought, newest first.
 const NOTES: &[Notes] = &[
     Notes {
+        version: "1.0.16",
+        title: "Novidades da Janja 1.0.16",
+        intro: "O que mudou:",
+        items: &["Pequenos ajustes internos."],
+    },
+    Notes {
         version: "1.0.15",
         title: "Novidades da Janja 1.0.15",
         intro: "O que mudou:",
