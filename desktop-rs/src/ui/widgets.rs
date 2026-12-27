@@ -116,8 +116,8 @@ impl Icon {
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9m0-9-9 9" stroke="#fff" stroke-width="1.1"/></svg>"##
             }
             Self::Leave => {
-                // Just an X, like Close: sair da live is shown as a plain X now.
-                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9m0-9-9 9" stroke="#fff" stroke-width="1.1"/></svg>"##
+                // A circled X: sair da live is shown as an X inside a circle.
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l7 7m0-7-7 7"/></svg>"##
             }
             Self::Refresh => {
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>"##
