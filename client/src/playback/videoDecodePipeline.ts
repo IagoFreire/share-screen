@@ -93,6 +93,8 @@ export interface VideoDecodePipelineOptions {
    * steps down (see report-congestion).
    */
   onOverload?: () => void;
+  /** A shorter timeout is safe when the display queue has run dry. */
+  mobilePlayback?: boolean;
   /** Called once, when the first picture is drawn (a loading indicator can go). */
   onFirstFrame?: () => void;
 }
@@ -451,7 +453,8 @@ export async function startVideoDecodePipeline(
     const now = performance.now();
     const oldest = pending.values().next();
     const waitMs = oldest.done ? 0 : now - oldest.value;
-    if (waitMs > MAX_DECODE_WAIT_MS) {
+    const timeout = options.mobilePlayback && !queue.length ? 900 : MAX_DECODE_WAIT_MS;
+    if (waitMs > timeout) {
       restartDecoder();
       overloads += 1;
       onOverload?.();

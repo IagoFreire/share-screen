@@ -55,6 +55,10 @@ export interface WatchViewOptions {
    * and its button stay hidden, and the window has no address bar to keep in step.
    */
   embedded?: boolean;
+  mobilePlayback?: {
+    arrival(frame: EncodedFrame): void;
+    sample(stats: import("./ui/statsOverlay.js").PlaybackStatsInput): void;
+  };
   /** Connection/join progress text; watch.html shows it under the player. */
   onStatus?: (text: string) => void;
   onActiveBroadcasts?: (broadcasts: ActiveBroadcast[]) => void;
@@ -230,14 +234,19 @@ export function mountWatchView(options: WatchViewOptions): WatchView {
   });
   /** Admins: what the watched presenter's per-app audio captures (audio-status). */
   let captureStatus: AppAudioStatus | null = null;
-  const statsOverlay = createStatsOverlay(player, () => ({
+  const readStats = () => ({
     capture: captureStatus,
     audio: audioDecodePipeline?.stats() ?? null,
     video: videoDecodePipeline?.stats() ?? null,
     receiver: receiver.stats(),
     layer: currentStream()?.layers ? currentLayer : null,
     autoLayer: layerChoice === "auto",
-  }));
+  });
+  const statsOverlay = createStatsOverlay(player, readStats);
+  const mobile = options.mobilePlayback;
+  const sampleTimer = mobile && setInterval(() => {
+    if (!document.hidden) mobile.sample(readStats());
+  }, 500);
 
   let videoDecodePipeline: VideoDecodePipeline | null = null;
   let audioDecodePipeline: AudioDecodePipeline | null = null;
@@ -607,7 +616,7 @@ export function mountWatchView(options: WatchViewOptions): WatchView {
 
     if (!params) return;
 
-    audioDecodePipeline = startAudioDecodePipeline(params, mediaClock);
+    audioDecodePipeline = startAudioDecodePipeline(params, mediaClock, !!mobile);
     audioDecodePipeline.setVolume(Number(volumeSlider.value) / 100);
     audioDecodePipeline.setStreamGain(currentStream()?.gain ?? 1);
   }
@@ -620,6 +629,7 @@ export function mountWatchView(options: WatchViewOptions): WatchView {
     loading.show();
     const pipeline = await startVideoDecodePipeline(canvas, {
       clock: mediaClock,
+      mobilePlayback: !!mobile,
       onKeyframeNeeded: () => wsClient.sendControl({ kind: "request-keyframe" }),
       onOverload: () => receiver.reportCongestion(),
       onFirstFrame: () => loading.hide(),
@@ -780,6 +790,7 @@ export function mountWatchView(options: WatchViewOptions): WatchView {
   }
 
   function handleFrame(frame: EncodedFrame): void {
+    if (selectedSlot !== null && frame.slot === selectedSlot) mobile?.arrival(frame);
     receiver.route(frame, { slot: selectedSlot, video: videoDecodePipeline, audio: audioDecodePipeline });
   }
 
@@ -914,6 +925,7 @@ export function mountWatchView(options: WatchViewOptions): WatchView {
       qualityMenu.close();
       gainControl.close();
       viewersMenu.close();
+      clearInterval(sampleTimer);
       statsOverlay.destroy();
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       document.removeEventListener("keydown", onKeydown);

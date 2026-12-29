@@ -1,6 +1,7 @@
 import type { ActiveBroadcast, StoredLogin } from "@screenshare-bot/shared";
 import { avatar, h, icon } from "../desktop/dom.js";
 import { mountWatchView, type WatchView } from "../watchView.js";
+import { createPlaybackLog } from "./playbackLog.js";
 import { ICON_BACK, ICON_EYE, ICON_LIVES } from "./icons.js";
 
 /** The lives from every server the user belongs to, and the player for one of them. */
@@ -54,7 +55,11 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
   const stageHead = h("div", { class: "m-theater-bar" });
   const playerHost = h("div", { class: "m-player" });
   const playerStatus = h("p", { class: "m-theater-status" });
-  const stage = h("div", { class: "m-theater" }, playerHost, stageHead, playerStatus);
+  const metrics = h("pre");
+  const save = h("button", { type: "button", class: "m-diag-button" }, "Salvar últimos 60 s");
+  const panel = h("div", { class: "m-diagnostics" }, metrics, save);
+  panel.hidden = true;
+  const stage = h("div", { class: "m-theater" }, playerHost, stageHead, playerStatus, panel);
   stage.hidden = true;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -85,12 +90,16 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
   function closePlayer(): void {
     view?.destroy();
     view = null;
+    panel.hidden = true;
+    save.onclick = null;
+    stageHead.replaceChildren();
     playerHost.replaceChildren();
     stage.hidden = true;
     list.hidden = false;
     clearTimeout(idleTimer);
     document.body.classList.remove("no-scroll");
     exitLandscape();
+    if (timer !== null) void refresh();
   }
 
   function watch(broadcast: ActiveBroadcast): void {
@@ -104,6 +113,18 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
     wake();
     playerStatus.textContent = "";
     const presenter = broadcast.presenterName ?? "Alguém";
+    const log = createPlaybackLog();
+    const toggle = h("button", { type: "button", class: "m-diag-button", "aria-expanded": "false" }, "Dados");
+    metrics.textContent = "Aguardando mídia…";
+    toggle.onclick = () => {
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    };
+    save.onclick = () => {
+      const url = URL.createObjectURL(new Blob([log.exportJson()], { type: "application/json" }));
+      h("a", { href: url, download: "diagnostico-live.json" }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    };
     stageHead.replaceChildren(
       h(
         "button",
@@ -117,7 +138,7 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
         h("strong", {}, presenter),
         h("span", {}, `${broadcast.guildName ?? "Servidor"} · ${broadcast.channelName ?? "canal"}`),
       ),
-      h("span", { class: "m-badge" }, "AO VIVO"),
+      toggle,
     );
     let picked = false;
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -129,6 +150,23 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
       guildId: broadcast.guildId,
       session: login.session,
       embedded: true,
+      mobilePlayback: {
+        arrival: log.arrival,
+        sample(stats) {
+          const entry = log.sample(stats);
+          if (panel.hidden) return;
+          const { picture, sound, receiver } = entry;
+          const size = picture?.resolution;
+          metrics.textContent = [
+            size ? size.width + "×" + size.height + " · " + Math.round(picture!.shownFps) + " fps" : "Sem imagem",
+            "Último áudio / vídeo (ms)  " + (entry.audio.ageMs ?? "—") + " / " + (entry.video.ageMs ?? "—"),
+            "Buffer / alvo (ms)  " + Math.round(sound?.leadMs ?? 0) + " / " + (sound?.targetMs ?? "—"),
+            "Falhas de áudio  " + (sound?.underruns ?? 0),
+            "Atraso de fila (ms)  " + Math.round(receiver.queueDelayMs ?? 0),
+            "Decoder (ms)  " + Math.round(picture?.decodeLagMs ?? 0) + (picture?.waitingForKeyframe ? " · aguardando quadro-chave" : ""),
+          ].join("\n");
+        },
+      },
       onStatus: (text) => (playerStatus.textContent = text),
       onSessionInvalid,
       onJoined: () => {
@@ -196,7 +234,9 @@ export function createLivesTab(login: StoredLogin, onSessionInvalid: () => void)
       timer = null;
       if (!active) return closePlayer();
       void refresh();
-      timer = setInterval(() => void refresh(), REFRESH_INTERVAL_MS);
+      timer = setInterval(() => {
+        if (stage.hidden && !document.hidden) void refresh();
+      }, REFRESH_INTERVAL_MS);
     },
   };
 }

@@ -155,6 +155,21 @@ describe("audio decode pipeline", () => {
     vi.restoreAllMocks();
   });
 
+  it("bounds the mobile refill lead, drains it after stability and resets on switch", () => {
+    const pipeline = startAudioDecodePipeline({ sampleRate: 48_000, channels: 2 }, undefined, true);
+    const packet = (k: number, at: number) => feed(pipeline, [{ tsUs: T0_US + k * PACKET_S * 1e6, at }]);
+    packet(0, 0);
+    expect(pipeline.stats().targetMs).toBe(300);
+    for (let i = 1; i <= 5; i++) packet(i, i);
+    expect(pipeline.stats().targetMs).toBe(600);
+    expect(played.at(-1)!.start).toBeCloseTo(5.6);
+    for (let i = 1; i <= Math.ceil(31 / PACKET_S); i++) packet(i + 5, 5 + i * PACKET_S);
+    expect(pipeline.stats().targetMs).toBe(550);
+    expect(overlapMs()).toBe(0);
+    pipeline.reset();
+    expect(pipeline.stats().targetMs).toBe(300);
+  });
+
   it("plays a steady stream back to back", () => {
     const pipeline = startAudioDecodePipeline({ sampleRate: 48_000, channels: 2 });
 

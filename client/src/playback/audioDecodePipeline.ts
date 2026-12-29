@@ -15,6 +15,7 @@ export interface AudioChunkInput {
 export interface AudioPlaybackStats {
   /** How far ahead of the speakers sound is scheduled, ms. */
   leadMs: number;
+  targetMs?: number;
   /** Times the buffer ran dry (an audible gap). */
   underruns: number;
   /** Times a backlog had to be skipped to get back to live. */
@@ -99,7 +100,7 @@ interface Scheduled {
  * timestamp of the sound actually playing, read from what was scheduled -- so drift,
  * holes, rate steering and catch-ups all keep lip sync.
  */
-export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock): AudioDecodePipeline {
+export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock, adaptive = false): AudioDecodePipeline {
   const { sampleRate, channels } = params;
 
   const audioContext = new AudioContext({ sampleRate });
@@ -134,6 +135,10 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
   /** Context time / stream time right after the last scheduled packet; null before any. */
   let nextStartTime: number | null = null;
   let nextTimestampUs = 0;
+  // Video follows this audio clock. Change the lead only when refilling an
+  // empty queue, then let the existing rate controller drain it gradually.
+  let target = AUDIO_JITTER_BUFFER_SECONDS;
+  let nextDecay = Infinity;
   let underruns = 0;
   let catchUps = 0;
   let playbackRate = 1;
@@ -154,7 +159,7 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
   }
 
   function rateForLead(lead: number): number {
-    const error = lead - AUDIO_JITTER_BUFFER_SECONDS;
+    const error = lead - target;
     if (Math.abs(error) < RATE_DEADBAND_SECONDS) return 1;
     return 1 + Math.max(-MAX_RATE_DEVIATION, Math.min(MAX_RATE_DEVIATION, error * RATE_GAIN));
   }
@@ -163,7 +168,8 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
     let peak = 0;
     for (const sample of channelData) peak = Math.max(peak, Math.abs(sample));
     const now = audioContext.currentTime;
-    recentPeaks = [...recentPeaks.filter((entry) => now - entry.at < PEAK_WINDOW_SECONDS), { at: now, peak }];
+    while (recentPeaks.length && now - recentPeaks[0]!.at >= PEAK_WINDOW_SECONDS) recentPeaks.shift();
+    recentPeaks.push({ at: now, peak });
   }
 
   function toAudioBuffer(audioData: AudioData): AudioBuffer {
@@ -198,7 +204,7 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
 
   /** Where the next packet starts: flush after the last, or after a real hole. */
   function placementFor(timestampUs: number): number {
-    if (nextStartTime === null) return audioContext.currentTime + AUDIO_JITTER_BUFFER_SECONDS;
+    if (nextStartTime === null) return audioContext.currentTime + target;
     const missingSeconds = (timestampUs - nextTimestampUs) / 1_000_000;
     return missingSeconds >= AUDIO_CONTINUITY_TOLERANCE_SECONDS ? nextStartTime + missingSeconds : nextStartTime;
   }
@@ -211,18 +217,26 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
     audioData.close();
 
     const now = audioContext.currentTime;
-    scheduled = scheduled.filter((entry) => entry.end >= now - HISTORY_SECONDS);
+    while (scheduled.length && scheduled[0]!.end < now - HISTORY_SECONDS) scheduled.shift();
+    if (now >= nextDecay) {
+      target = Math.max(AUDIO_JITTER_BUFFER_SECONDS, target - 0.05);
+      nextDecay = now + 10;
+    }
 
     let start = placementFor(timestampUs);
     if (start < now) {
       // The buffer ran dry: this would land in the past and never be heard.
-      start = now + AUDIO_JITTER_BUFFER_SECONDS;
+      if (adaptive && audioContext.state === "running") {
+        target = Math.min(0.6, target + 0.1);
+        nextDecay = now + 30;
+      }
+      start = now + target;
       underruns += 1;
-    } else if (start - now > AUDIO_MAX_DRIFT_SECONDS) {
+    } else if (start - now > target + (AUDIO_MAX_DRIFT_SECONDS - AUDIO_JITTER_BUFFER_SECONDS)) {
       // A burst of backlog (a network hiccup delivered all at once) put the sound too far
       // behind live. Skip what is queued past the lead -- never overlap it -- and resume
       // live from here.
-      start = now + AUDIO_JITTER_BUFFER_SECONDS;
+      start = now + target;
       cutFrom(start);
       catchUps += 1;
     }
@@ -322,6 +336,7 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
       return underruns;
     },
     stats: () => ({
+      targetMs: Math.round(target * 1000),
       leadMs: nextStartTime === null ? 0 : Math.max(0, (nextStartTime - audioContext.currentTime) * 1000),
       underruns,
       catchUps,
@@ -340,6 +355,8 @@ export function startAudioDecodePipeline(params: AudioParams, clock?: MediaClock
       for (const entry of scheduled) entry.source.stop();
       scheduled = [];
       nextStartTime = null;
+      target = AUDIO_JITTER_BUFFER_SECONDS;
+      nextDecay = Infinity;
       nextTimestampUs = 0;
       // The decoder outputs asynchronously, so packets of the broadcast just left would
       // still come out after this and play on its timeline -- the clock video follows

@@ -1503,3 +1503,30 @@ button.m-card:active {
 .m-match-team .is-me {
   box-shadow: 0 0 0 1.5px var(--m-text);
 }
+
+.m-diag-button {
+  min-height: 44px;
+  padding: 0 12px;
+  color: white;
+  background: #202630;
+  border: 1px solid #ffffff50;
+  border-radius: 10px;
+}
+.m-diagnostics {
+  position: absolute;
+  z-index: 3;
+  right: 12px;
+  top: calc(60px + env(safe-area-inset-top));
+  max-width: calc(100% - 24px);
+  max-height: 55%;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 12px;
+  color: white;
+  background: #10141eee;
+}
+.m-diagnostics pre {
+  margin: 0 0 8px;
+  font: 12px/1.5 monospace;
+  white-space: pre-wrap;
+}

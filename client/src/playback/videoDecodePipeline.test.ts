@@ -235,6 +235,20 @@ describe("startVideoDecodePipeline", () => {
       vi.restoreAllMocks();
     });
 
+    it("recovers a stalled mobile decoder with no pictures before the desktop timeout", async () => {
+      const onKeyframeNeeded = vi.fn();
+      const pipeline = await startVideoDecodePipeline(fakeCanvas(), { mobilePlayback: true, onKeyframeNeeded });
+      pipeline.decodeChunk(key);
+      perfNow = 800;
+      pipeline.decodeChunk({ ...delta, timestampUs: 20_000 });
+      expect(onKeyframeNeeded).not.toHaveBeenCalled();
+      perfNow = 950;
+      pipeline.decodeChunk({ ...delta, timestampUs: 40_000 });
+      expect(onKeyframeNeeded).toHaveBeenCalledTimes(1);
+      expect(pipeline.stats().waitingForKeyframe).toBe(true);
+      pipeline.stop();
+    });
+
     it("drops the backlog and says so when chunks wait in it for seconds", async () => {
       const onKeyframeNeeded = vi.fn();
       const onOverload = vi.fn();
